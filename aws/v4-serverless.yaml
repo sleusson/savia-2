@@ -1,0 +1,367 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Savia IoT 4.0: AWS IoT Core, DynamoDB, serverless API y alertas Telegram.'
+Resources:
+  TelemetryTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: SaviaIoTV4Telemetry
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: deviceId
+          AttributeType: S
+        - AttributeName: timestamp
+          AttributeType: N
+      KeySchema:
+        - AttributeName: deviceId
+          KeyType: HASH
+        - AttributeName: timestamp
+          KeyType: RANGE
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: false
+      SSESpecification:
+        SSEEnabled: true
+
+  SensorsThing:
+    Type: AWS::IoT::Thing
+    Properties:
+      ThingName: savia-v4-sensors
+  VisionThing:
+    Type: AWS::IoT::Thing
+    Properties:
+      ThingName: savia-v4-vision
+  McpThing:
+    Type: AWS::IoT::Thing
+    Properties:
+      ThingName: savia-v4-mcp
+
+  SensorsPolicy:
+    Type: AWS::IoT::Policy
+    Properties:
+      PolicyName: savia-v4-sensors
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: iot:Connect
+            Resource: !Sub 'arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:client/savia-v4-sensors'
+          - Effect: Allow
+            Action: iot:Publish
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/savia/v4/sensors/telemetry'
+              - !Sub 'arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/savia/v4/sensors/alerts'
+              - !Sub 'arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/savia/v4/sensors/status'
+              - !Sub 'arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/savia/v4/sensors/ack'
+          - Effect: Allow
+            Action:
+              - iot:Subscribe
+            Resource: !Sub 'arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topicfilter/savia/v4/sensors/actuator'
+          - Effect: Allow
+            Action: iot:Receive
+            Resource: !Sub 'arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/savia/v4/sensors/actuator'
+  VisionPolicy:
+    Type: AWS::IoT::Policy
+    Properties:
+      PolicyName: savia-v4-vision
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: iot:Connect
+            Resource: !Sub 'arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:client/savia-v4-vision'
+          - Effect: Allow
+            Action: iot:Publish
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/savia/v4/vision/telemetry'
+              - !Sub 'arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/savia/v4/vision/alerts'
+              - !Sub 'arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/savia/v4/vision/status'
+  McpPolicy:
+    Type: AWS::IoT::Policy
+    Properties:
+      PolicyName: savia-v4-mcp
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: iot:Connect
+            Resource: !Sub 'arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:client/savia-v4-mcp'
+          - Effect: Allow
+            Action: iot:Subscribe
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topicfilter/savia/v4/*/telemetry'
+              - !Sub 'arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topicfilter/savia/v4/*/alerts'
+              - !Sub 'arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topicfilter/savia/v4/*/status'
+          - Effect: Allow
+            Action: iot:Receive
+            Resource:
+              - !Sub 'arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/savia/v4/*/telemetry'
+              - !Sub 'arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/savia/v4/*/alerts'
+              - !Sub 'arn:${AWS::Partition}:iot:${AWS::Region}:${AWS::AccountId}:topic/savia/v4/*/status'
+
+  LambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: savia-v4-runtime
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/savia-v4-*:*'
+              - Effect: Allow
+                Action: dynamodb:PutItem
+                Resource: !GetAtt TelemetryTable.Arn
+              - Effect: Allow
+                Action: dynamodb:Query
+                Resource: !GetAtt TelemetryTable.Arn
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref TelegramSecret
+
+  TelegramSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: savia/v4/telegram
+      Description: 'Agregar manualmente {"botToken":"...","chatId":"..."} para activar alertas.'
+
+  TelemetryLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/savia-v4-telemetry
+      RetentionInDays: 7
+  AlertsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/savia-v4-alerts
+      RetentionInDays: 7
+  QueryLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/savia-v4-query
+      RetentionInDays: 7
+
+  TelemetryFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: TelemetryLogGroup
+    Properties:
+      FunctionName: savia-v4-telemetry
+      Runtime: python3.12
+      Handler: index.handler
+      Role: !GetAtt LambdaRole.Arn
+      Timeout: 10
+      MemorySize: 128
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref TelemetryTable
+      Code:
+        ZipFile: |
+          import json, os
+          from decimal import Decimal
+          import boto3
+
+          table = boto3.resource("dynamodb").Table(os.environ["TABLE_NAME"])
+
+          def decimalize(value):
+              if isinstance(value, float):
+                  return Decimal(str(value))
+              if isinstance(value, list):
+                  return [decimalize(item) for item in value]
+              if isinstance(value, dict):
+                  return {key: decimalize(item) for key, item in value.items()}
+              return value
+
+          def handler(event, context):
+              if not isinstance(event, dict):
+                  raise ValueError("Expected telemetry JSON object")
+              device_id = event.get("deviceId")
+              timestamp = event.get("timestamp")
+              if not isinstance(device_id, str) or not device_id or type(timestamp) is not int or timestamp <= 0:
+                  raise ValueError("deviceId and positive integer timestamp are required")
+              table.put_item(Item=decimalize(event))
+              return {"stored": True, "deviceId": device_id, "timestamp": timestamp}
+
+  AlertsFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: AlertsLogGroup
+    Properties:
+      FunctionName: savia-v4-alerts
+      Runtime: python3.12
+      Handler: index.handler
+      Role: !GetAtt LambdaRole.Arn
+      Timeout: 10
+      MemorySize: 128
+      Environment:
+        Variables:
+          TELEGRAM_SECRET_ARN: !Ref TelegramSecret
+      Code:
+        ZipFile: |
+          import json, os, urllib.parse, urllib.request
+          import boto3
+          from botocore.exceptions import ClientError
+
+          secrets = boto3.client("secretsmanager")
+
+          def handler(event, context):
+              if not isinstance(event, dict) or event.get("alert") is not True:
+                  return {"sent": False, "reason": "not_an_alert"}
+              try:
+                  value = secrets.get_secret_value(SecretId=os.environ["TELEGRAM_SECRET_ARN"])
+                  config = json.loads(value["SecretString"])
+                  token, chat_id = config["botToken"], config["chatId"]
+              except (ClientError, KeyError, ValueError):
+                  print("Telegram is not configured; alert was not sent.")
+                  return {"sent": False, "reason": "telegram_not_configured"}
+              detail = str(event.get("detail", event.get("code", "Alerta Savia IoT")))[:400]
+              message = "Alerta Savia IoT\\n" + detail
+              body = urllib.parse.urlencode({"chat_id": chat_id, "text": message}).encode()
+              request = urllib.request.Request(
+                  "https://api.telegram.org/bot" + token + "/sendMessage",
+                  data=body, headers={"Content-Type": "application/x-www-form-urlencoded"})
+              try:
+                  with urllib.request.urlopen(request, timeout=5) as response:
+                      if response.status != 200:
+                          raise RuntimeError("Telegram API rejected the alert")
+              except Exception as error:
+                  print("Telegram delivery failed:", type(error).__name__)
+                  raise RuntimeError("Telegram API request failed") from None
+              return {"sent": True}
+
+  QueryFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: QueryLogGroup
+    Properties:
+      FunctionName: savia-v4-query
+      Runtime: python3.12
+      Handler: index.handler
+      Role: !GetAtt LambdaRole.Arn
+      Timeout: 10
+      MemorySize: 128
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref TelemetryTable
+          ALLOWED_ORIGINS: 'https://nathernandez1189.github.io,http://localhost:5175,http://127.0.0.1:5175'
+      Code:
+        ZipFile: |
+          import json, os
+          from decimal import Decimal
+          import boto3
+          from boto3.dynamodb.conditions import Key
+
+          table = boto3.resource("dynamodb").Table(os.environ["TABLE_NAME"])
+          allowed_origins = set(os.environ["ALLOWED_ORIGINS"].split(","))
+
+          def encode(value):
+              if isinstance(value, Decimal):
+                  return int(value) if value % 1 == 0 else float(value)
+              raise TypeError("Unsupported response value")
+
+          def response(status, body, request_origin):
+              headers = {"content-type": "application/json", "cache-control": "no-store"}
+              if request_origin in allowed_origins:
+                  headers["access-control-allow-origin"] = request_origin
+              return {"statusCode": status, "headers": headers,
+                      "body": json.dumps(body, default=encode)}
+
+          def handler(event, context):
+              method = event.get("requestContext", {}).get("http", {}).get("method", "GET")
+              request_origin = (event.get("headers") or {}).get("origin", "")
+              if method == "OPTIONS":
+                  return response(204, {}, request_origin)
+              if method != "GET":
+                  return response(405, {"error": "method_not_allowed"}, request_origin)
+              query = event.get("queryStringParameters") or {}
+              device_id = query.get("deviceId", "savia-v4-sensors")
+              if device_id not in ("savia-v4-sensors", "savia-v4-vision"):
+                  return response(400, {"error": "invalid_deviceId"}, request_origin)
+              try:
+                  limit = int(query.get("limit", "100"))
+              except ValueError:
+                  return response(400, {"error": "invalid_limit"}, request_origin)
+              if not 1 <= limit <= 200:
+                  return response(400, {"error": "invalid_limit"}, request_origin)
+              result = table.query(
+                  KeyConditionExpression=Key("deviceId").eq(device_id),
+                  Limit=limit, ScanIndexForward=False)
+              return response(200, {"deviceId": device_id, "readings": result.get("Items", [])}, request_origin)
+
+  TelemetryRule:
+    Type: AWS::IoT::TopicRule
+    Properties:
+      RuleName: SaviaV4StoreTelemetry
+      TopicRulePayload:
+        RuleDisabled: false
+        Sql: "SELECT * FROM 'savia/v4/+/telemetry'"
+        Actions:
+          - Lambda:
+              FunctionArn: !GetAtt TelemetryFunction.Arn
+  AlertRule:
+    Type: AWS::IoT::TopicRule
+    Properties:
+      RuleName: SaviaV4Alerts
+      TopicRulePayload:
+        RuleDisabled: false
+        Sql: "SELECT * FROM 'savia/v4/+/alerts' WHERE alert = true"
+        Actions:
+          - Lambda:
+              FunctionArn: !GetAtt AlertsFunction.Arn
+  AllowTelemetryInvoke:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref TelemetryFunction
+      Principal: iot.amazonaws.com
+      SourceArn: !GetAtt TelemetryRule.Arn
+  AllowAlertInvoke:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref AlertsFunction
+      Principal: iot.amazonaws.com
+      SourceArn: !GetAtt AlertRule.Arn
+
+  PublicQueryUrl:
+    Type: AWS::Lambda::Url
+    Properties:
+      TargetFunctionArn: !GetAtt QueryFunction.Arn
+      AuthType: NONE
+      Cors:
+        AllowOrigins:
+          - 'https://nathernandez1189.github.io'
+          - 'http://localhost:5175'
+          - 'http://127.0.0.1:5175'
+        AllowMethods:
+          - GET
+        AllowHeaders:
+          - content-type
+        MaxAge: 300
+  AllowPublicQuery:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunctionUrl
+      FunctionName: !Ref QueryFunction
+      Principal: '*'
+      FunctionUrlAuthType: NONE
+
+Outputs:
+  TelemetryTableName:
+    Value: !Ref TelemetryTable
+  QueryUrl:
+    Description: Public read-only API for the simulated telemetry.
+    Value: !GetAtt PublicQueryUrl.FunctionUrl
+  TelegramSecretArn:
+    Value: !Ref TelegramSecret
+  SensorThingName:
+    Value: !Ref SensorsThing
+  VisionThingName:
+    Value: !Ref VisionThing
+  McpThingName:
+    Value: !Ref McpThing

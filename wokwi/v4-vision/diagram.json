@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "author": "Savia IoT 4.0",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "board-esp32-devkit-c-v4", "id": "esp", "top": 30, "left": 0, "attrs": {} },
+    { "type": "wokwi-led", "id": "status", "top": 30, "left": 300, "attrs": { "color": "green", "label": "MODELO LISTO" } },
+    { "type": "wokwi-resistor", "id": "r1", "top": 105, "left": 285, "rotate": 90, "attrs": { "value": "330" } },
+    { "type": "wokwi-text", "id": "note", "top": 170, "left": 165, "attrs": { "text": "Nodo de visión\nImagen PPM embebida\nNo simula cámara física" } }
+  ],
+  "connections": [
+    ["esp:TX", "$serialMonitor:RX", "", []],
+    ["esp:RX", "$serialMonitor:TX", "", []],
+    ["esp:27", "r1:1", "green", []],
+    ["r1:2", "status:A", "green", []],
+    ["status:C", "esp:GND.1", "black", []]
+  ],
+  "dependencies": {}
+}

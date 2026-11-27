@@ -1,0 +1,149 @@
+# Actividad 4: Savia IoT para un invernadero de tomate
+
+## Caso y estado
+
+Se propone observar temperatura y humedad del aire, movimiento con MPU6050 y
+salud de hojas de tomate mediante una ESP32-CAM AI Thinker. La infraestructura
+de AWS, el dashboard y la simulación existentes se describen en
+[la guía AWS](../aws/README.md).
+
+**La actividad aún no está terminada ni demostrada.** No se dispone de datos
+etiquetados ni modelos entrenados para ambiente, movimiento o imágenes; tampoco
+hay una matriz de confusión o métricas reales. El software no presenta umbrales
+de control como predicciones de IA. El firmware de la cámara está preparado
+para capturar JPEG, pero todavía no ejecuta inferencia ni publica resultados. El MCP en el
+ESP32 entrega mediciones locales, no resultados del nodo de visión.
+
+Comprobaciones del 27 de noviembre de 2026: se compilaron con PlatformIO el
+nodo Wokwi, el nodo físico con configuración de prueba y la ESP32-CAM; el
+dashboard pasó tipos y 14 pruebas. También se probaron en el computador los
+mensajes MCP con un servidor HTTP simulado. Esto **no** verifica el
+funcionamiento de la cámara, la red ni los sensores en placas físicas.
+
+```mermaid
+flowchart LR
+  DHT[DHT22] --> ESP[ESP32 sensores]
+  MPU[MPU6050] --> ESP
+  ESP -->|MCP HTTP solo LAN| VS[Cliente MCP local]
+  ESP -->|MQTT mTLS opcional| IoT[AWS IoT Core]
+  CAM[ESP32-CAM AI Thinker] -->|JPEG HTTP solo LAN| PC[Adquisición de imágenes]
+  PC --> EI[Entrenamiento Edge Impulse pendiente]
+  IoT --> L[Regla y Lambda]
+  L --> DB[DynamoDB]
+  DB --> API[API de lectura pública]
+  API --> DASH[Dashboard]
+  IoT --> AL[Lambda alertas]
+  AL --> TG[Telegram si se configura]
+```
+
+La ruta de AWS existente está diseñada para **datos simulados**: su Function
+URL es pública y CORS no impide que otros clientes accedan. En modo físico,
+AWS permanece desactivado por defecto. No actives `SAVIA_ALLOW_PUBLIC_CLOUD`
+para datos sensibles ni sin aceptar explícitamente esa exposición y los
+costos. Las alarmas actuales de sensores son reglas, no alarmas de IA.
+
+## ESP32 de sensores y MCP local
+
+1. Verifica primero el modelo exacto del ESP32 de sensores y el cableado de
+   [la simulación](../wokwi/v4-sensors/diagram.json). GPIO 15 es DHT22;
+   GPIO 21/22 son SDA/SCL del MPU6050 y LCD; GPIO 27 es indicador de alarma.
+   Los pulsadores usan GPIO 18/19/23 y el relé simulado GPIO 26. Comprueba
+   tensiones, pull-ups y compatibilidad de cada módulo con 3,3 V. No conectes
+   cargas de red ni uses este prototipo como sistema de seguridad.
+2. Copia [wifi-config.example.h](../wokwi/v4-sensors/wifi-config.example.h)
+   a `wokwi/v4-sensors/wifi-config.h` y define localmente el SSID, la clave
+   Wi-Fi y un token MCP aleatorio privado de al menos 32 caracteres. Por
+   ejemplo, `openssl rand -hex 32` genera un token. No compartas ni subas ese
+   archivo; mantenlo con permisos de propietario. Esta configuración es distinta
+   de los certificados AWS y no es necesaria para el entorno Wokwi.
+3. Desde la raíz, compila y carga en la placa seleccionada:
+
+   ```bash
+   .venv/bin/pio run -d wokwi/v4-sensors -e physical
+   .venv/bin/pio run -d wokwi/v4-sensors -e physical -t upload
+   .venv/bin/pio device monitor -d wokwi/v4-sensors -b 115200
+   ```
+
+   El monitor muestra `http://IP_DEL_ESP32:8080/mcp` cuando conecta a Wi-Fi.
+   El entorno `esp32dev` sigue destinado a Wokwi.
+4. En VS Code, configura un servidor MCP de tipo HTTP con esa URL y la cabecera
+   `Authorization: Bearer <token>` usando una entrada secreta del cliente.
+   El servidor ofrece `get_environment` y `get_movement`, únicamente lectura.
+   Sin sensor válido o sin modelo, las respuestas lo indican. La compatibilidad
+   del cliente, la conectividad y la operación física aún deben probarse.
+
+Los endpoints locales de sensores y cámara usan HTTP **sin cifrado**. Sus
+tokens viajan visibles para quien pueda observar la red. Úsalos exclusivamente
+en una LAN privada de confianza, sin redirección de puertos ni exposición a
+Internet; la autenticación no reemplaza TLS. Se rechazan solicitudes con
+`Origin` del navegador. La red local no es accesible directamente desde
+clientes remotos en la nube; para eso se necesitaría una solución HTTPS segura
+adicional.
+
+## ESP32-CAM: captura de datos
+
+El proyecto [hardware/esp32-cam](../hardware/esp32-cam/) usa el pinout
+AI Thinker, JPEG QVGA y PSRAM. Copia su
+[wifi-config.example.h](../hardware/esp32-cam/include/wifi-config.example.h)
+a `hardware/esp32-cam/include/wifi-config.h`, configura el Wi-Fi y un token
+distinto del MCP y protege el archivo. Compila y carga:
+
+```bash
+.venv/bin/pio run -d hardware/esp32-cam
+.venv/bin/pio run -d hardware/esp32-cam -t upload
+.venv/bin/pio device monitor -d hardware/esp32-cam -b 115200
+```
+
+La placa suele requerir adaptador USB-serie, alimentación adecuada y GPIO 0 a
+GND durante la carga; verifica las instrucciones de tu placa antes de
+conectarla. Para capturar desde la misma LAN, guarda en un archivo privado de
+configuración de curl una línea `header = "Authorization: Bearer TOKEN"` con
+el token real, limita los permisos a `600` y ejecuta:
+
+```bash
+curl --fail --config /ruta/privada/camera.curl \
+  http://IP_DE_LA_CAMARA:8081/capture --output hoja.jpg
+```
+
+No escribas el token en el comando, el repositorio ni el chat. Esta ruta no
+simula la cámara, no transmite video ni realiza clasificaciones. Captura
+imágenes propias autorizadas, sin información personal, en condiciones de luz,
+distancia y ángulo variadas; etiqueta cada imagen con una clase verificada.
+
+## Adquisición y evaluación de modelos
+
+Para registrar sensores sin AWS, cambia temporalmente `SAVIA_CAPTURE_DATA` a
+`1` en el archivo privado del nodo, recompila y captura el monitor serial por
+sesiones separadas. Las líneas `DATA_ENV,ms,temperatura,humedad` aparecen tras
+lecturas válidas; `DATA_MOTION,ms,ax,ay,az,gx,gy,gz` contiene muestras del MPU
+con objetivo de 50 Hz. Los tiempos son de arranque del dispositivo, no marcas
+de reloj real. Etiqueta externamente cada sesión con la clase observada y sus
+condiciones. Comprueba intervalos y descarta ventanas con pérdidas o tiempos
+irregulares: la red y el monitor pueden introducir variaciones.
+
+Recoge ejemplos suficientes y representativos de cada clase, sin atribuir
+enfermedad a una hoja sin verificación. Define también qué significa cada clase
+ambiental y cómo se obtiene su etiqueta. Separa entrenamiento, validación y
+prueba por planta, sesión o máquina, evitando imágenes o ventanas casi
+idénticas entre conjuntos. Entrena en Edge Impulse los tres modelos, conserva
+las versiones y exporta las librerías para el hardware concreto. La integración
+de esos tres modelos y su medición de memoria, latencia y precisión siguen
+pendientes.
+
+Para el informe de resultados registra únicamente mediciones observadas:
+tamaño y composición de los conjuntos, matriz de confusión de prueba,
+precisión/recobrado por clase, latencia y memoria en cada placa, conectividad,
+identificador de lectura que coincida en base de datos y dashboard, y entrega
+de una alerta generada por el modelo. Sin esas pruebas no se debe declarar
+completo el sistema ni presentar una matriz inventada.
+
+## Pendientes para la entrega
+
+- Entrenar e integrar los tres modelos; generar alarmas desde sus predicciones.
+- Integrar captura de cámara con inferencia Edge y telemetría.
+- Renovar la sesión AWS y desplegar; verificar MQTT, base de datos, dashboard
+  y Telegram con registros reales autorizados y una API adecuadamente privada.
+- Probar en placas reales MCP, cámara, muestreo y reconexión; documentar
+  problemas y soluciones observados.
+- Completar métricas, conclusiones, repositorio GitHub y pitch de tres minutos
+  después de obtener evidencia. Esta carpeta no es todavía un repositorio Git.

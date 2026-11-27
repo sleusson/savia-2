@@ -1,0 +1,65 @@
+# Prueba aislada de la guia: no crea recursos AWS ni usa el broker publico.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: saviaiot
+      POSTGRES_USER: saviaadmin
+      POSTGRES_PASSWORD: ${SAVIA_TEST_DB_PASSWORD:?Definir clave temporal de pruebas}
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U saviaadmin -d saviaiot]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  mqtt:
+    image: eclipse-mosquitto:2
+    volumes:
+      - ./mosquitto.test.conf:/mosquitto/config/mosquitto.conf:ro
+  app:
+    build:
+      context: ..
+      dockerfile: local-ubuntu/Dockerfile
+    image: savia-guia-test:local
+    environment: &app-environment
+      SAVIA_HOST: 0.0.0.0
+      SAVIA_PORT: 8000
+      SAVIA_DB_KIND: postgres
+      SAVIA_DATA_DIR: /data
+      SAVIA_DATABASE_URL: postgresql://saviaadmin:${SAVIA_TEST_DB_PASSWORD}@postgres:5432/saviaiot?connect_timeout=10
+      SAVIA_DEVICE_TOKEN: ${SAVIA_TEST_DEVICE_TOKEN:?Definir token temporal de pruebas}
+    ports:
+      - 127.0.0.1:${SAVIA_TEST_HTTP_PORT:-18080}:80
+    tmpfs:
+      - /data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python3, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  bridge:
+    image: savia-guia-test:local
+    command: [python3, server/mqtt_bridge.py]
+    environment:
+      <<: *app-environment
+      SAVIA_MQTT_BROKER: mqtt
+      SAVIA_MQTT_TOPIC: savia/test/telemetry
+    network_mode: service:app
+    depends_on:
+      app:
+        condition: service_healthy
+      mqtt:
+        condition: service_started
+    restart: on-failure
+  nginx:
+    image: nginx:stable-alpine
+    volumes:
+      - ../server/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    network_mode: service:app
+    depends_on:
+      app:
+        condition: service_healthy
