@@ -36,12 +36,14 @@ La nueva base de la actividad está separada de las simulaciones anteriores para
 
 - [actividad4/README.md](actividad4/README.md): caso, arquitectura, configuración de placas físicas, adquisición de datos y pendientes de la actividad.
 - [hardware/esp32-cam/](hardware/esp32-cam/): captura JPEG para ESP32-CAM AI Thinker en una LAN privada; aún sin inferencia.
-- [wokwi/v4-sensors/](wokwi/v4-sensors/): ESP32, DHT22, MPU6050, LCD, relé e indicadores; control local y conexión MQTT mTLS opcional a AWS.
+- [wokwi/v4-sensors/](wokwi/v4-sensors/): ESP32, DHT22, MPU6050, LCD, relé e indicadores; en Wokwi publica al broker público de pruebas para el dashboard y el perfil físico conserva MQTT mTLS opcional a AWS.
 - [wokwi/v4-vision/](wokwi/v4-vision/): nodo ESP32 que ejecuta una imagen RGB local con una librería Edge Impulse instalada. Sin modelo e imagen reales no publica clasificaciones.
 - [aws/v4-serverless.yaml](aws/v4-serverless.yaml) y [aws/deploy_v4.py](aws/deploy_v4.py): IoT Core, DynamoDB, reglas MQTT, funciones Lambda, API de solo lectura y certificados guardados localmente con permisos privados.
 - [mcp-gateway/](mcp-gateway/): servidor MCP local por stdio que consulta telemetría y alertas recibidas por MQTT.
 
 El entorno físico del nodo de sensores también incorpora un MCP de lectura en el propio ESP32. Consulta sus límites y configuración en [actividad4/README.md](actividad4/README.md). AWS debe desplegarse con una sesión vigente del perfil `savia-lab`; las credenciales de los dispositivos no se guardan en el repositorio. Los tres modelos aún requieren datos etiquetados, entrenamiento y pruebas.
+
+El dashboard también puede guardar imágenes etiquetadas tomadas con la cámara del portátil, asociadas a la última lectura disponible. Se conservan en el navegador y pueden exportarse como ZIP/CSV; no hay carga ni inferencia automática. El recorrido en vivo de la simulación `v4-sensors` sigue pendiente de prueba, y el enlace Wokwi público continúa apuntando al proyecto DHT22 anterior.
 
 ## Funcionamiento
 

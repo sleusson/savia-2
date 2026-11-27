@@ -17,10 +17,10 @@ La dirección local aparece en la terminal. Para compilar la publicación: `npm 
 
 Después de desplegar AWS, copia `dashboard/.env.example` a `dashboard/.env.local`, asigna la URL `QueryUrl` devuelta por `aws/deploy_v4.py` a `VITE_SAVIA_V4_API_URL` y vuelve a compilar. La API es pública: CORS solo limita el acceso desde navegadores, no desde otros clientes. Está destinada a telemetría simulada, no a datos sensibles.
 
-El 24 de octubre de 2026 la comprobación de tipos y las 12 pruebas pasaron. Se compiló esta fuente y se compararon `dist/index.html`, el CSS y los dos módulos JavaScript con los archivos de la raíz: coincidieron byte por byte. Las imágenes de `public/brand/` también forman parte de la fuente.
+El 27 de noviembre de 2026 la comprobación de tipos, 17 pruebas y la compilación de producción pasaron. Las imágenes de `public/brand/` también forman parte de la fuente.
 
 ## Alcance
 
 El historial del tablero original se conserva por navegador; no es una consulta a PostgreSQL. La tarjeta AWS consulta las últimas lecturas persistidas de ambos nodos, muestra mediciones y predicciones disponibles y no habilita controles remotos del nuevo dispositivo. Sin modelos o datos muestra su ausencia. Open-Meteo aporta estimaciones **exteriores** y pronósticos; nunca sustituye lecturas del DHT22. No se incluyen credenciales ni datos de un cultivo real.
 
-La sección **Captura local** puede activar la cámara del dispositivo, con permiso explícito del navegador, y descargar una foto JPEG. El video y la imagen se procesan solo en la pestaña; no se envían a un servidor, no se guardan al recargar y no se clasifican. El acceso a cámara requiere `localhost` o HTTPS.
+La sección **Captura local** puede activar la cámara del dispositivo, con permiso explícito del navegador. Las capturas etiquetadas como **Se ve sana** o **Con síntomas visibles** y la última lectura de sensores se guardan en IndexedDB, localmente en ese navegador. Se pueden descargar, borrar y exportar juntas en un ZIP con CSV. No se envían al servidor ni se clasifican automáticamente; estas etiquetas visuales no son un diagnóstico. El acceso a cámara requiere `localhost` o HTTPS.

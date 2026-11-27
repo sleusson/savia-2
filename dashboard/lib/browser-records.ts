@@ -1,9 +1,10 @@
 import { Measurement, EventSchema, type Reading, type LogEvent } from './protocol';
+import { PHOTO_LABELS, type PhotoRecord } from './photo-dataset';
 let connection:Promise<IDBDatabase>|undefined;
 function db(){
  if(!connection)connection=new Promise<IDBDatabase>((resolve,reject)=>{
-  const req=indexedDB.open('savia-iot-history-v1',1);
-  req.onupgradeneeded=()=>{const d=req.result;const r=d.createObjectStore('readings',{keyPath:['boot','seq']});r.createIndex('ts','ts');const e=d.createObjectStore('events',{keyPath:'id'});e.createIndex('at','at');};
+  const req=indexedDB.open('savia-iot-history-v1',2);
+  req.onupgradeneeded=()=>{const d=req.result;if(!d.objectStoreNames.contains('readings')){const r=d.createObjectStore('readings',{keyPath:['boot','seq']});r.createIndex('ts','ts');}if(!d.objectStoreNames.contains('events')){const e=d.createObjectStore('events',{keyPath:'id'});e.createIndex('at','at');}if(!d.objectStoreNames.contains('photos')){const p=d.createObjectStore('photos',{keyPath:'id'});p.createIndex('capturedAt','capturedAt');}};
   req.onsuccess=()=>{req.result.onversionchange=()=>{req.result.close();connection=undefined;};resolve(req.result);};
   req.onerror=()=>{connection=undefined;reject(req.error);};
   req.onblocked=()=>{connection=undefined;reject(new Error('Cierra otras pestañas de Savia IoT para actualizar el historial.'));};
@@ -28,4 +29,31 @@ export async function readRecords(hours:number){
  const count=new Promise<number>((resolve,reject)=>{const r=rs.count();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
  const [readings,events,total]=await Promise.all([recent<Reading>(rs,'ts',Date.now()-hours*3600000,6000),recent<LogEvent>(es,'at',0,80),count]);
  await finished;return {readings:readings.reverse(),events,total};
+}
+
+const MAX_PHOTOS=100;
+const MAX_PHOTO_BYTES=5*1024*1024;
+export async function savePhoto(photo:PhotoRecord){
+ if(!photo.id||!Number.isSafeInteger(photo.capturedAt)||!PHOTO_LABELS.includes(photo.label))throw new Error('Los datos de la captura no son válidos.');
+ if(!(photo.image instanceof Blob)||photo.image.type!=='image/jpeg'||photo.image.size===0||photo.image.size>MAX_PHOTO_BYTES)throw new Error('La foto debe ser JPEG y pesar menos de 5 MB.');
+ if(photo.reading)Measurement.parse(photo.reading);
+ const d=await db();
+ await new Promise<void>((resolve,reject)=>{
+  const tx=d.transaction('photos','readwrite');const store=tx.objectStore('photos');let limitExceeded=false;
+  const count=store.count();
+  count.onsuccess=()=>{if(count.result>=MAX_PHOTOS){limitExceeded=true;tx.abort();return;}store.add(photo);};
+  count.onerror=()=>{tx.abort();};
+  tx.oncomplete=()=>resolve();
+  tx.onabort=()=>reject(limitExceeded?new Error(`Se alcanzó el límite local de ${MAX_PHOTOS} fotos. Exporta y elimina capturas para continuar.`):tx.error??count.error??new Error('No se pudo guardar la foto en este navegador.'));
+  tx.onerror=()=>{};
+ });
+}
+export async function readPhotos(){
+ const d=await db();const tx=d.transaction('photos','readonly');const finished=done(tx);
+ const photos=await recent<PhotoRecord>(tx.objectStore('photos'),'capturedAt',0,MAX_PHOTOS);
+ await finished;return photos;
+}
+export async function deletePhoto(id:string){
+ const d=await db();const tx=d.transaction('photos','readwrite');const finished=done(tx);
+ tx.objectStore('photos').delete(id);await finished;
 }

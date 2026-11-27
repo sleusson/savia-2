@@ -80,6 +80,29 @@ Internet; la autenticación no reemplaza TLS. Se rechazan solicitudes con
 clientes remotos en la nube; para eso se necesitaría una solución HTTPS segura
 adicional.
 
+## Dashboard: simulación combinada y webcam
+
+El firmware de [wokwi/v4-sensors](../wokwi/v4-sensors/) conserva MQTT con
+AWS mTLS para el perfil físico y, en `esp32dev`, publica mensajes compatibles
+con el dashboard por MQTT de pruebas. El dashboard valida y muestra las
+lecturas del MPU6050 (aceleración en m/s² y giro en rad/s), además de DHT22.
+Para abrir esta versión usa el proyecto local desde VS Code con la extensión
+Wokwi. El enlace Wokwi publicado actualmente sigue siendo la simulación antigua
+solo con DHT22; detén esa simulación antes de iniciar `v4-sensors`, porque
+ambas publican en el mismo tópico público. La compilación de ambos perfiles
+está verificada, pero la sesión Wokwi v4 → dashboard todavía requiere una
+prueba en vivo.
+
+La sección **Captura local** del dashboard usa la cámara del portátil solo
+después de que la persona la activa y concede permiso. Cada foto requiere
+seleccionar **Se ve sana** o **Con síntomas visibles**. Se guarda localmente en
+IndexedDB con la hora y la última lectura disponible del sensor; desde el mismo
+navegador se puede descargar, eliminar o exportar hasta 100 capturas en un ZIP
+con CSV. Cada foto se limita a 5 MB y la exportación a 50 MB. No se suben ni se
+clasifican imágenes automáticamente; las etiquetas son observaciones visuales,
+no diagnósticos. El entrenamiento y la evaluación del modelo siguen pendientes
+hasta recopilar y verificar datos suficientes.
+
 ## ESP32-CAM: captura de datos
 
 El proyecto [hardware/esp32-cam](../hardware/esp32-cam/) usa el pinout
@@ -139,11 +162,14 @@ completo el sistema ni presentar una matriz inventada.
 
 ## Pendientes para la entrega
 
+- Probar en vivo la simulación local `v4-sensors` con el dashboard y recopilar
+  fotos propias suficientes; revisar y corregir sus etiquetas antes de usarlas.
 - Entrenar e integrar los tres modelos; generar alarmas desde sus predicciones.
-- Integrar captura de cámara con inferencia Edge y telemetría.
+- Integrar la ESP32-CAM con inferencia Edge y telemetría; la webcam del
+  dashboard actualmente solo crea un dataset local, sin inferencia.
 - Renovar la sesión AWS y desplegar; verificar MQTT, base de datos, dashboard
   y Telegram con registros reales autorizados y una API adecuadamente privada.
 - Probar en placas reales MCP, cámara, muestreo y reconexión; documentar
   problemas y soluciones observados.
-- Completar métricas, conclusiones, repositorio GitHub y pitch de tres minutos
-  después de obtener evidencia. Esta carpeta no es todavía un repositorio Git.
+- Completar métricas, conclusiones y pitch de tres minutos después de obtener
+  evidencia; verificar la publicación final en GitHub Pages.

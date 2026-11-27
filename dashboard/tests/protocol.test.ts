@@ -8,6 +8,15 @@ test('rejects malformed sensor data and oversized ingestion',()=>{
  assert.equal(Batch.safeParse({readings:Array(51).fill(sample)}).success,false);
  assert.equal(Measurement.safeParse({...sample,temperature:null,humidity:null,alarm:'SENSOR'}).success,true);
 });
+test('accepts bounded MPU6050 vectors while rejecting malformed motion data',()=>{
+ const motion={mpuAvailable:true,acceleration:{x:0,y:0,z:9.81},gyroscope:{x:0.1,y:-0.2,z:0}};
+ assert.equal(Measurement.safeParse({...sample,...motion,simulation:true}).success,true);
+ assert.equal(Measurement.safeParse({...sample,...motion,acceleration:{x:101,y:0,z:0}}).success,false);
+ assert.equal(Measurement.safeParse({...sample,...motion,gyroscope:{x:'moving',y:0,z:0}}).success,false);
+ assert.equal(Measurement.safeParse({...sample,...motion,gyroscope:{x:21,y:0,z:0}}).success,false);
+ assert.equal(Measurement.safeParse({...sample,mpuAvailable:true}).success,false);
+ assert.equal(Measurement.safeParse({...sample,untrusted:true}).success,false);
+});
 test('stale or disconnected devices cannot receive UI commands',()=>{
  assert.equal(isFresh(true,1000,16999),true);assert.equal(isFresh(true,1000,17000),false);
  assert.equal(isFresh(false,1000,1001),false);assert.equal(isFresh(true,0,1001),false);

@@ -48,17 +48,29 @@ constexpr uint32_t READ_INTERVAL_MS = 2200;
 constexpr uint32_t PUBLISH_INTERVAL_MS = 5000;
 constexpr uint32_t MOTION_INTERVAL_MS = 20;
 
+#if SAVIA_PHYSICAL
 const char *const TOPIC_TELEMETRY = "savia/v4/sensors/telemetry";
 const char *const TOPIC_ALERTS = "savia/v4/sensors/alerts";
 const char *const TOPIC_STATUS = "savia/v4/sensors/status";
 const char *const TOPIC_ACTUATOR = "savia/v4/sensors/actuator";
 const char *const TOPIC_ACK = "savia/v4/sensors/ack";
+#else
+const char *const TOPIC_TELEMETRY = "uao/invernadero/477744536654042113/v2/telemetry";
+const char *const TOPIC_ALERTS = "uao/invernadero/477744536654042113/v2/alerts";
+const char *const TOPIC_STATUS = "uao/invernadero/477744536654042113/v2/status";
+const char *const TOPIC_ACTUATOR = "uao/invernadero/477744536654042113/v2/command";
+const char *const TOPIC_ACK = "uao/invernadero/477744536654042113/v2/ack";
+#endif
 
 DHTesp dht;
 Adafruit_MPU6050 mpu;
 LiquidCrystal_I2C lcd(0x27, 20, 4);
-WiFiClientSecure tls;
-PubSubClient mqtt(tls);
+#if SAVIA_PHYSICAL
+WiFiClientSecure network;
+#else
+WiFiClient network;
+#endif
+PubSubClient mqtt(network);
 
 struct Button {
   explicit Button(uint8_t buttonPin) : pin(buttonPin) {}
@@ -80,6 +92,8 @@ uint32_t lastMotionRead = 0;
 uint32_t lastWifiAttempt = 0;
 uint32_t lastMqttAttempt = 0;
 uint32_t manualUntil = 0;
+uint32_t cutAt = 0;
+uint32_t cutUntil = 0;
 float temperature = 0;
 float humidity = 0;
 float acceleration[3]{};
@@ -143,7 +157,11 @@ void renderDisplay() {
   row(0, sensorValid ? "Temp: " + String(temperature, 1) + " C" : "DHT22 SIN LECTURA");
   row(1, sensorValid ? "Humedad: " + String(humidity, 1) + " %" : "Revisar sensor");
   row(2, String(automaticMode ? "AUTO" : "MANUAL") + " | VENT " + (fanOn ? "ON" : "OFF"));
+#if SAVIA_PHYSICAL
   row(3, mqtt.connected() ? "AWS IoT conectado" : "Control local");
+#else
+  row(3, mqtt.connected() ? "Dashboard conectado" : "Control local");
+#endif
 }
 
 void sampleMotion() {
@@ -194,6 +212,7 @@ bool publishAlert(const char *code, const char *detail) {
 void publishTelemetry() {
   if (!mqtt.connected()) return;
   JsonDocument doc;
+#if SAVIA_PHYSICAL
   doc["deviceId"] = AWS_DEVICE_ID;
   doc["timestamp"] = static_cast<uint64_t>(time(nullptr)) * 1000;
   doc["v"] = 4;
@@ -223,11 +242,40 @@ void publishTelemetry() {
   doc["movementPrediction"] = nullptr;
   doc["modelStatus"] = "NOT_DEPLOYED";
   doc["simulation"] = !SAVIA_PHYSICAL;
+#else
+  const time_t currentTime = time(nullptr);
+  doc["v"] = 2;
+  doc["boot"] = bootId;
+  doc["seq"] = ++sequence;
+  doc["up"] = millis();
+  doc["ts"] = currentTime > 0 ? static_cast<uint64_t>(currentTime) * 1000 : 0;
+  if (sensorValid) {
+    doc["temperature"] = temperature;
+    doc["humidity"] = humidity;
+  } else {
+    doc["temperature"] = nullptr;
+    doc["humidity"] = nullptr;
+  }
+  doc["mode"] = automaticMode ? "AUTO" : "MANUAL";
+  doc["fan"] = fanOn;
+  doc["alarm"] = alarmName(alarmCode());
+  doc["reason"] = "lectura";
+  doc["simulation"] = true;
+  doc["mpuAvailable"] = mpuValid;
+  if (mpuValid) {
+    doc["acceleration"]["x"] = acceleration[0];
+    doc["acceleration"]["y"] = acceleration[1];
+    doc["acceleration"]["z"] = acceleration[2];
+    doc["gyroscope"]["x"] = gyroscope[0];
+    doc["gyroscope"]["y"] = gyroscope[1];
+    doc["gyroscope"]["z"] = gyroscope[2];
+  }
+#endif
 
   String payload;
   serializeJson(doc, payload);
   if (!mqtt.publish(TOPIC_TELEMETRY, payload.c_str(), false)) {
-    Serial.println("AWS IoT publish fallido; el control local continúa.");
+    Serial.println("MQTT publish fallido; el control local continúa.");
   }
   Serial.printf("Muestra #%lu | T=%.1f C HR=%.1f%% | %s %s\n",
                 static_cast<unsigned long>(sequence), temperature, humidity,
@@ -266,6 +314,7 @@ void onMessage(char *topic, byte *payload, unsigned int length) {
   if (deserializeJson(doc, payload, length)) return;
   const char *operation = doc["op"] | "";
   const char *targetBoot = doc["boot"] | "";
+  if (strcmp(operation, "SYNC") == 0 && String(targetBoot) == bootId) return;
   const String id = doc["id"] | "";
   const uint32_t referenceUptime = doc["ref_up"] | UINT32_MAX;
   bool ok = false;
@@ -291,6 +340,13 @@ void onMessage(char *topic, byte *payload, unsigned int length) {
   } else if (strcmp(operation, "OFF") == 0) {
     setMode(false, false, "AWS IoT");
     ok = true;
+  } else if (strcmp(operation, "CUT") == 0) {
+#if SAVIA_PHYSICAL
+    error = "simulacion_solo";
+#else
+    cutAt = millis() + 1200;
+    ok = true;
+#endif
   } else {
     error = "orden_desconocida";
   }
@@ -309,6 +365,28 @@ void onMessage(char *topic, byte *payload, unsigned int length) {
 }
 
 void connectWifi() {
+  const uint32_t now = millis();
+  if (cutAt && static_cast<int32_t>(now - cutAt) >= 0) {
+    cutAt = 0;
+    cutUntil = now + 20000;
+    mqtt.publish(TOPIC_STATUS, "{\"deviceId\":\"savia-v4-sensors\",\"online\":false,\"simulation\":true}", true);
+    mqtt.disconnect();
+    WiFi.setAutoReconnect(false);
+    WiFi.disconnect();
+    automaticMode = true;
+    manualUntil = 0;
+    updateControl();
+    renderDisplay();
+    mqttWasConnected = false;
+    Serial.println("Prueba simulada: Wi-Fi desconectado durante 20 s; control local en AUTO.");
+    return;
+  }
+  if (cutUntil && static_cast<int32_t>(now - cutUntil) < 0) return;
+  if (cutUntil) {
+    cutUntil = 0;
+    lastWifiAttempt = 0;
+    WiFi.setAutoReconnect(true);
+  }
   if (WiFi.status() == WL_CONNECTED || millis() - lastWifiAttempt < 5000) return;
   lastWifiAttempt = millis();
 #if SAVIA_PHYSICAL
@@ -318,10 +396,11 @@ void connectWifi() {
 #endif
 }
 
-void connectAws() {
+void connectMqtt() {
 #if SAVIA_PHYSICAL && !SAVIA_ALLOW_PUBLIC_CLOUD
   return;
 #endif
+#if SAVIA_PHYSICAL
   if (AWS_IOT_ENDPOINT[0] == '\0' || WiFi.status() != WL_CONNECTED || mqtt.connected()
       || millis() - lastMqttAttempt < 5000 || time(nullptr) < 1700000000) return;
   lastMqttAttempt = millis();
@@ -338,6 +417,21 @@ void connectAws() {
   } else {
     Serial.printf("AWS IoT no disponible (estado %d); control local activo.\n", mqtt.state());
   }
+#else
+  if (WiFi.status() != WL_CONNECTED || mqtt.connected()
+      || millis() - lastMqttAttempt < 5000) return;
+  lastMqttAttempt = millis();
+  const String clientId = "savia-v4-" + String(bootId);
+  if (mqtt.connect(clientId.c_str(), TOPIC_STATUS, 0, true,
+                   "{\"deviceId\":\"savia-v4-sensors\",\"online\":false,\"simulation\":true}")) {
+    mqtt.subscribe(TOPIC_ACTUATOR);
+    publishStatus(true);
+    mqttWasConnected = true;
+    Serial.println("Conectado al MQTT de prueba; dashboard habilitado.");
+  } else {
+    Serial.printf("MQTT de prueba no disponible (estado %d); control local activo.\n", mqtt.state());
+  }
+#endif
 }
 
 void setup() {
@@ -367,10 +461,14 @@ void setup() {
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   configTime(0, 0, "pool.ntp.org", "time.nist.gov");
-  tls.setCACert(AWS_ROOT_CA);
-  tls.setCertificate(AWS_DEVICE_CERT);
-  tls.setPrivateKey(AWS_PRIVATE_KEY);
+#if SAVIA_PHYSICAL
+  network.setCACert(AWS_ROOT_CA);
+  network.setCertificate(AWS_DEVICE_CERT);
+  network.setPrivateKey(AWS_PRIVATE_KEY);
   mqtt.setServer(AWS_IOT_ENDPOINT, 8883);
+#else
+  mqtt.setServer("test.mosquitto.org", 1883);
+#endif
   mqtt.setBufferSize(2048);
   mqtt.setKeepAlive(30);
   mqtt.setCallback(onMessage);
@@ -382,9 +480,13 @@ void setup() {
   Serial.println("AWS desactivado: la API existente es pública y fue diseñada para simulación.");
 #endif
 #endif
+#if SAVIA_PHYSICAL
   if (AWS_IOT_ENDPOINT[0] == '\0') {
     Serial.println("AWS pendiente: copie credentials.example.h a credentials.h y configure credenciales privadas.");
   }
+#else
+  Serial.println("Simulación Wokwi: MQTT público de pruebas para el dashboard.");
+#endif
   connectWifi();
   renderDisplay();
 }
@@ -392,7 +494,7 @@ void setup() {
 void loop() {
   const uint32_t now = millis();
   connectWifi();
-  connectAws();
+  connectMqtt();
 #if SAVIA_PHYSICAL
   handleMcpClient();
 #endif

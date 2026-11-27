@@ -1,6 +1,14 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { Camera, CameraOff, Download, ShieldCheck } from 'lucide-react';
+import { Camera, CameraOff, Download, ShieldCheck, Trash2 } from 'lucide-react';
+import { deletePhoto, readPhotos, savePhoto } from '../lib/browser-records';
+import { createPhotoDatasetArchive, PHOTO_LABELS, type PhotoLabel, type PhotoRecord } from '../lib/photo-dataset';
+import type { Reading } from '../lib/protocol';
+
+const labelNames: Record<PhotoLabel, string> = {
+  sana: 'Se ve sana',
+  'sintomas-visibles': 'Con síntomas visibles',
+};
 
 function cameraErrorMessage(error: unknown) {
   if (error instanceof DOMException) {
@@ -17,16 +25,29 @@ function cameraErrorMessage(error: unknown) {
   return 'No se pudo iniciar la cámara. Comprueba los permisos y vuelve a intentarlo.';
 }
 
-export default function CameraSection() {
+function localStorageError(error: unknown) {
+  if (error instanceof DOMException && error.name === 'QuotaExceededError') {
+    return 'El almacenamiento del navegador está lleno. Exporta o elimina capturas para liberar espacio.';
+  }
+  return error instanceof Error ? error.message : 'No se pudo completar la operación local.';
+}
+
+export default function CameraSection({ reading }: { reading: Reading | null }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const photoUrlRef = useRef('');
   const mountedRef = useRef(true);
   const [starting, setStarting] = useState(false);
   const [streaming, setStreaming] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [photoUrl, setPhotoUrl] = useState('');
   const [capturedAt, setCapturedAt] = useState('');
   const [error, setError] = useState('');
+  const [datasetError, setDatasetError] = useState('');
+  const [photos, setPhotos] = useState<PhotoRecord[]>([]);
+  const [datasetReady, setDatasetReady] = useState(false);
+  const [selectedLabel, setSelectedLabel] = useState<PhotoLabel>('sana');
 
   useEffect(() => {
     mountedRef.current = true;
@@ -35,6 +56,14 @@ export default function CameraSection() {
       streamRef.current?.getTracks().forEach(track => track.stop());
       if (photoUrlRef.current) URL.revokeObjectURL(photoUrlRef.current);
     };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    readPhotos()
+      .then(items => { if (active) { setPhotos(items); setDatasetReady(true); } })
+      .catch(loadError => { if (active) { setDatasetError(localStorageError(loadError)); setDatasetReady(true); } });
+    return () => { active = false; };
   }, []);
 
   async function startCamera() {
@@ -77,6 +106,14 @@ export default function CameraSection() {
   }
 
   async function capturePhoto() {
+    if (!datasetReady) {
+      setDatasetError('Espera a que termine de cargar el almacenamiento local.');
+      return;
+    }
+    if (photos.length >= 100) {
+      setDatasetError('Se alcanzó el límite local de 100 fotos. Exporta y elimina capturas para continuar.');
+      return;
+    }
     const video = videoRef.current;
     if (!video?.videoWidth || !video.videoHeight) {
       setError('La vista previa aún no está lista. Espera un momento e inténtalo de nuevo.');
@@ -96,12 +133,70 @@ export default function CameraSection() {
       setError('No se pudo generar la fotografía. Vuelve a intentarlo.');
       return;
     }
+    const record: PhotoRecord = {
+      id: crypto.randomUUID(),
+      label: selectedLabel,
+      capturedAt: Date.now(),
+      image: photo,
+      reading,
+    };
+    setSaving(true);
+    setDatasetError('');
+    try {
+      await savePhoto(record);
+      if (!mountedRef.current) return;
+      setPhotos(current => [record, ...current]);
+    } catch (saveError) {
+      setDatasetError(localStorageError(saveError));
+      return;
+    } finally {
+      if (mountedRef.current) setSaving(false);
+    }
     if (photoUrlRef.current) URL.revokeObjectURL(photoUrlRef.current);
     const url = URL.createObjectURL(photo);
     photoUrlRef.current = url;
     setPhotoUrl(url);
-    setCapturedAt(new Date().toLocaleString('es-CO'));
+    setCapturedAt(new Date(record.capturedAt).toLocaleString('es-CO'));
     setError('');
+  }
+
+  async function exportDataset() {
+    setExporting(true);
+    setDatasetError('');
+    try {
+      const archive = await createPhotoDatasetArchive(photos);
+      const buffer = new ArrayBuffer(archive.byteLength);
+      new Uint8Array(buffer).set(archive);
+      const url = URL.createObjectURL(new Blob([buffer], { type: 'application/zip' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'savia-dataset-etiquetado.zip';
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (exportError) {
+      setDatasetError(localStorageError(exportError));
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  function downloadPhoto(photo: PhotoRecord) {
+    const url = URL.createObjectURL(photo.image);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `savia-${photo.label}-${new Date(photo.capturedAt).toISOString().slice(0, 10)}.jpg`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function removePhoto(photo: PhotoRecord) {
+    setDatasetError('');
+    try {
+      await deletePhoto(photo.id);
+      setPhotos(current => current.filter(item => item.id !== photo.id));
+    } catch (deleteError) {
+      setDatasetError(localStorageError(deleteError));
+    }
   }
 
   return (
@@ -110,7 +205,7 @@ export default function CameraSection() {
         <div>
           <div className="eyebrow">CAPTURA LOCAL</div>
           <h2 id="camera-title">Observa desde tu portátil<span>.</span></h2>
-          <p>Usa la cámara de este dispositivo para tomar una foto del cultivo.</p>
+          <p>Las fotos se guardan en este navegador junto con su etiqueta visual y la última lectura disponible.</p>
         </div>
         <span className="camera-privacy"><ShieldCheck size={14}/>Solo en este navegador</span>
       </div>
@@ -120,13 +215,22 @@ export default function CameraSection() {
           {!streaming && <div className="camera-placeholder"><CameraOff size={28}/><span>La cámara está apagada</span></div>}
         </div>
         <div className="camera-controls">
+          <fieldset className="camera-labels" disabled={saving}>
+            <legend>Etiqueta visual de esta captura</legend>
+            {PHOTO_LABELS.map(label => (
+              <label key={label}>
+                <input type="radio" name="camera-label" value={label} checked={selectedLabel === label} onChange={() => setSelectedLabel(label)}/>
+                {labelNames[label]}
+              </label>
+            ))}
+          </fieldset>
           <div className="camera-actions">
             {!streaming
               ? <button className="button lime" onClick={startCamera} disabled={starting}>
                   <Camera size={17}/>{starting ? 'Solicitando permiso…' : 'Activar cámara'}
                 </button>
               : <>
-                  <button className="button lime" onClick={capturePhoto}><Camera size={17}/>Tomar foto</button>
+                  <button className="button lime" onClick={capturePhoto} disabled={!datasetReady || saving || photos.length >= 100}><Camera size={17}/>{saving ? 'Guardando…' : 'Capturar y guardar'}</button>
                   <button className="button secondary" onClick={stopCamera}><CameraOff size={16}/>Apagar</button>
                 </>}
             {photoUrl && <a className="button secondary" href={photoUrl} download="savia-captura.jpg"><Download size={16}/>Descargar foto</a>}
@@ -134,8 +238,31 @@ export default function CameraSection() {
           {error && <p className="camera-error" role="alert">{error}</p>}
           {photoUrl
             ? <div className="camera-captured"><img src={photoUrl} alt={`Captura tomada el ${capturedAt}`}/><span>Capturada {capturedAt}</span></div>
-            : <p className="camera-note">Al activarla, tu navegador pedirá permiso. La imagen no se sube ni se analiza.</p>}
+            : <p className="camera-note">Al activarla, tu navegador pedirá permiso. La imagen no se sube ni se clasifica automáticamente.</p>}
         </div>
+      </div>
+      <div className="photo-dataset">
+        <div className="photo-dataset-heading">
+          <div><h3>Dataset local</h3><p>{photos.length} de 100 fotos guardadas en este navegador.</p></div>
+          <button className="button secondary" onClick={exportDataset} disabled={!photos.length || exporting}>
+            <Download size={16}/>{exporting ? 'Preparando…' : 'Exportar fotos y CSV'}
+          </button>
+        </div>
+        {datasetError && <p className="camera-error" role="alert">{datasetError}</p>}
+        {photos.length > 0
+          ? <ul className="photo-list">{photos.slice(0, 8).map(photo => (
+              <li key={photo.id}>
+                <div><strong>{labelNames[photo.label]}</strong><span>{new Date(photo.capturedAt).toLocaleString('es-CO')}</span>
+                  <small>{photo.reading
+                    ? `Lectura #${photo.reading.seq} · ${photo.reading.temperature?.toFixed(1) ?? '—'} °C · ${photo.reading.humidity?.toFixed(1) ?? '—'} % HR`
+                    : 'Sin lectura ambiental asociada'}</small>
+                </div>
+                <button className="icon-button" aria-label={`Descargar foto ${labelNames[photo.label]}`} onClick={() => downloadPhoto(photo)}><Download size={15}/></button>
+                <button className="icon-button" aria-label={`Eliminar foto ${labelNames[photo.label]}`} onClick={() => removePhoto(photo)}><Trash2 size={15}/></button>
+              </li>
+            ))}</ul>
+          : <p className="camera-note">Aún no hay fotos. Cada captura requiere una etiqueta elegida por ti; no se envía al servidor.</p>}
+        <small className="dataset-disclaimer">“Sana” y “síntomas visibles” son etiquetas visuales, no un diagnóstico. Revisa las fotos antes de usarlas para entrenar un modelo.</small>
       </div>
     </section>
   );
