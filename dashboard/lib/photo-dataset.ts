@@ -1,5 +1,6 @@
 import { strToU8, zipSync } from 'fflate';
 import type { Reading } from './protocol';
+import type { VisionResult } from './vision-result';
 
 export const PHOTO_LABELS = ['sana', 'sintomas-visibles'] as const;
 export type PhotoLabel = typeof PHOTO_LABELS[number];
@@ -10,6 +11,7 @@ export type PhotoRecord = {
   capturedAt: number;
   image: Blob;
   reading: Reading | null;
+  vision?: VisionResult;
 };
 
 const MAX_DATASET_PHOTOS = 100;
@@ -35,7 +37,7 @@ export async function createPhotoDatasetArchive(photos: PhotoRecord[]) {
   }
 
   const rows = [
-    ['archivo', 'etiqueta', 'capturada_utc', 'sesion_sensor', 'secuencia_sensor', 'lectura_sensor_utc', 'temperatura_c', 'humedad_pct', 'modo', 'ventilador', 'alarma', 'mpu_disponible', 'aceleracion_m_s2_xyz', 'giroscopio_rad_s_xyz'],
+    ['archivo', 'etiqueta', 'capturada_utc', 'sesion_sensor', 'secuencia_sensor', 'lectura_sensor_utc', 'temperatura_c', 'humedad_pct', 'modo', 'ventilador', 'alarma', 'mpu_disponible', 'aceleracion_m_s2_xyz', 'giroscopio_rad_s_xyz', 'prediccion_modelo', 'puntuacion_modelo', 'revision_modelo', 'fuente_modelo', 'analizada_utc', 'inferencia_ms', 'predicciones_top3_json'],
     ...photos.map((photo, index) => {
       const filename = `${photo.label}/${new Date(photo.capturedAt).toISOString().replaceAll(':', '-').replaceAll('.', '-')}_${index + 1}.jpg`;
       const reading = photo.reading;
@@ -54,6 +56,13 @@ export async function createPhotoDatasetArchive(photos: PhotoRecord[]) {
         reading?.mpuAvailable,
         vectorCell(reading?.acceleration),
         vectorCell(reading?.gyroscope),
+        photo.vision?.predictions[0].label,
+        photo.vision?.predictions[0].score,
+        photo.vision?.revision,
+        photo.vision?.source,
+        photo.vision ? new Date(photo.vision.analyzedAt).toISOString() : '',
+        photo.vision?.inferenceMs,
+        photo.vision ? JSON.stringify(photo.vision.predictions) : '',
       ].map(csvCell);
     }),
   ];

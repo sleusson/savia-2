@@ -41,15 +41,15 @@ La nueva base de la actividad está separada de las simulaciones anteriores para
 - [aws/v4-serverless.yaml](aws/v4-serverless.yaml) y [aws/deploy_v4.py](aws/deploy_v4.py): IoT Core, DynamoDB, reglas MQTT, funciones Lambda, API de solo lectura y certificados guardados localmente con permisos privados.
 - [mcp-gateway/](mcp-gateway/): servidor MCP local por stdio que consulta telemetría y alertas recibidas por MQTT.
 
-El entorno físico del nodo de sensores también incorpora un MCP de lectura en el propio ESP32. Consulta sus límites y configuración en [actividad4/README.md](actividad4/README.md). AWS debe desplegarse con una sesión vigente del perfil `savia-lab`; las credenciales de los dispositivos no se guardan en el repositorio. Los tres modelos aún requieren datos etiquetados, entrenamiento y pruebas.
+El entorno físico del nodo de sensores también incorpora un MCP de lectura en el propio ESP32. Consulta sus límites y configuración en [actividad4/README.md](actividad4/README.md). AWS debe desplegarse con una sesión vigente del perfil `savia-lab`; las credenciales de los dispositivos no se guardan en el repositorio. La evaluación con datos propios, el modelo de movimiento y la integración de modelos en placas siguen pendientes.
 
-El dashboard también puede guardar imágenes etiquetadas tomadas con la cámara del portátil, asociadas a la última lectura disponible. Se conservan en el navegador y pueden exportarse como ZIP/CSV; no hay carga ni inferencia automática. El recorrido en vivo de la simulación `v4-sensors` sigue pendiente de prueba, y el enlace Wokwi público continúa apuntando al proyecto DHT22 anterior.
+El dashboard también puede guardar imágenes etiquetadas tomadas con la cámara del portátil, asociadas a la última lectura disponible. **Analizar hoja** ejecuta un Swin preentrenado localmente; una tarjeta separada detecta anomalías ambientales tras calibrar lecturas normales. Se conservan etiquetas y predicciones por separado y pueden exportarse como ZIP/CSV; no hay carga de imágenes ni inferencia automática. Consulta [modelos, licencia y límites](dashboard/README.md#inferencia-local). El recorrido en vivo de la simulación `v4-sensors` sigue pendiente de prueba, y el enlace Wokwi público continúa apuntando al proyecto DHT22 anterior.
 
 ## Funcionamiento
 
 El DHT22 simulado entrega temperatura y humedad relativa del aire. El ESP32 publica las lecturas por MQTT; un puente en Ubuntu las recibe y las entrega por HTTP a la aplicación Python. Esta valida cada registro y lo conserva en PostgreSQL y CSV. En modo automático, el indicador de ventilación se enciende por encima de 30 °C y se apaga por debajo de 27 °C; entre esos límites mantiene su estado. La decisión local funciona aunque la conexión se interrumpa.
 
-El tablero muestra las lecturas del prototipo y permite consultar historial y controles. Su sección de clima utiliza Open-Meteo para **estimaciones exteriores y pronósticos** de la ubicación que el usuario seleccione. Estos datos no son mediciones dentro del invernadero y nunca reemplazan una lectura ausente del DHT22. No se ha entrenado un modelo de inteligencia artificial ni se han medido plantas reales.
+El tablero muestra las lecturas del prototipo y permite consultar historial y controles. Su sección de clima utiliza Open-Meteo para **estimaciones exteriores y pronósticos** de la ubicación que el usuario seleccione. Estos datos no son mediciones dentro del invernadero y nunca reemplazan una lectura ausente del DHT22. La visión usa pesos preentrenados de terceros y el detector ambiental es estadístico calibrable; no se ha medido precisión sobre plantas reales de Savia.
 
 ## Evidencia y límites
 

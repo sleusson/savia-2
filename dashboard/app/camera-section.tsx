@@ -1,9 +1,11 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { Camera, CameraOff, Download, ShieldCheck, Trash2 } from 'lucide-react';
-import { deletePhoto, readPhotos, savePhoto } from '../lib/browser-records';
+import { deletePhoto, readPhotos, savePhoto, savePhotoPrediction } from '../lib/browser-records';
 import { createPhotoDatasetArchive, PHOTO_LABELS, type PhotoLabel, type PhotoRecord } from '../lib/photo-dataset';
 import type { Reading } from '../lib/protocol';
+import { LocalVisionClassifier } from '../lib/local-vision';
+import { visionLabelName, VISION_SOURCE } from '../lib/vision-result';
 
 const labelNames: Record<PhotoLabel, string> = {
   sana: 'Se ve sana',
@@ -37,6 +39,7 @@ export default function CameraSection({ reading }: { reading: Reading | null }) 
   const streamRef = useRef<MediaStream | null>(null);
   const photoUrlRef = useRef('');
   const mountedRef = useRef(true);
+  const classifierRef = useRef<LocalVisionClassifier | null>(null);
   const [starting, setStarting] = useState(false);
   const [streaming, setStreaming] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -48,12 +51,14 @@ export default function CameraSection({ reading }: { reading: Reading | null }) 
   const [photos, setPhotos] = useState<PhotoRecord[]>([]);
   const [datasetReady, setDatasetReady] = useState(false);
   const [selectedLabel, setSelectedLabel] = useState<PhotoLabel>('sana');
+  const [analyzingId, setAnalyzingId] = useState<string | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       streamRef.current?.getTracks().forEach(track => track.stop());
+      classifierRef.current?.dispose();
       if (photoUrlRef.current) URL.revokeObjectURL(photoUrlRef.current);
     };
   }, []);
@@ -199,6 +204,21 @@ export default function CameraSection({ reading }: { reading: Reading | null }) 
     }
   }
 
+  async function analyzePhoto(photo: PhotoRecord) {
+    setAnalyzingId(photo.id);
+    setDatasetError('');
+    try {
+      classifierRef.current ??= new LocalVisionClassifier();
+      const vision = await classifierRef.current.analyze(photo.image);
+      await savePhotoPrediction(photo.id, vision);
+      if (mountedRef.current) setPhotos(current => current.map(item => item.id === photo.id ? { ...item, vision } : item));
+    } catch (analysisError) {
+      if (mountedRef.current) setDatasetError(localStorageError(analysisError));
+    } finally {
+      if (mountedRef.current) setAnalyzingId(null);
+    }
+  }
+
   return (
     <section className="camera-section" aria-labelledby="camera-title">
       <div className="camera-heading">
@@ -249,20 +269,28 @@ export default function CameraSection({ reading }: { reading: Reading | null }) 
           </button>
         </div>
         {datasetError && <p className="camera-error" role="alert">{datasetError}</p>}
+        {analyzingId && <p className="camera-note" role="status">Analizando localmente. La primera vez se carga el modelo preentrenado; puede tardar hasta dos minutos. La foto no sale del navegador.</p>}
         {photos.length > 0
-          ? <ul className="photo-list">{photos.slice(0, 8).map(photo => (
+          ? <ul className="photo-list">{photos.map(photo => (
               <li key={photo.id}>
                 <div><strong>{labelNames[photo.label]}</strong><span>{new Date(photo.capturedAt).toLocaleString('es-CO')}</span>
                   <small>{photo.reading
                     ? `Lectura #${photo.reading.seq} · ${photo.reading.temperature?.toFixed(1) ?? '—'} °C · ${photo.reading.humidity?.toFixed(1) ?? '—'} % HR`
                     : 'Sin lectura ambiental asociada'}</small>
+                  {photo.vision && <div className="vision-result">
+                    <strong>{photo.vision.predictions[0].score < 0.7 ? 'Resultado incierto' : !photo.vision.predictions[0].label.startsWith('Tomato') ? 'Clase ajena al tomate' : 'Sugerencia del modelo'}</strong>
+                    {photo.vision.predictions.map(prediction => <span key={prediction.label}>{visionLabelName(prediction.label)} · {(prediction.score * 100).toFixed(1)} %</span>)}
+                    <small>Inferencia: {Math.round(photo.vision.inferenceMs)} ms · no cambia tu etiqueta manual</small>
+                  </div>}
                 </div>
+                <button className="button secondary analyze-photo" disabled={analyzingId !== null} onClick={() => analyzePhoto(photo)}>{analyzingId === photo.id ? 'Analizando…' : 'Analizar hoja'}</button>
                 <button className="icon-button" aria-label={`Descargar foto ${labelNames[photo.label]}`} onClick={() => downloadPhoto(photo)}><Download size={15}/></button>
-                <button className="icon-button" aria-label={`Eliminar foto ${labelNames[photo.label]}`} onClick={() => removePhoto(photo)}><Trash2 size={15}/></button>
+                <button className="icon-button" disabled={analyzingId === photo.id} aria-label={`Eliminar foto ${labelNames[photo.label]}`} onClick={() => removePhoto(photo)}><Trash2 size={15}/></button>
               </li>
             ))}</ul>
           : <p className="camera-note">Aún no hay fotos. Cada captura requiere una etiqueta elegida por ti; no se envía al servidor.</p>}
         <small className="dataset-disclaimer">“Sana” y “síntomas visibles” son etiquetas visuales, no un diagnóstico. Revisa las fotos antes de usarlas para entrenar un modelo.</small>
+        <small className="dataset-disclaimer">Visión: <a href={`https://huggingface.co/${VISION_SOURCE}`} target="_blank" rel="noreferrer">Swin preentrenado · Apache-2.0</a>. Muestra tres puntuaciones relativas del modelo, no probabilidades verificadas de enfermedad. Usa una hoja de tomate centrada y con buena luz; no detecta automáticamente imágenes ajenas a sus clases. No está validado para este cultivo ni sustituye una evaluación experta.</small>
       </div>
     </section>
   );

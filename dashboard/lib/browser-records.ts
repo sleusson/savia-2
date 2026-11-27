@@ -1,5 +1,6 @@
 import { Measurement, EventSchema, type Reading, type LogEvent } from './protocol';
 import { PHOTO_LABELS, type PhotoRecord } from './photo-dataset';
+import { VisionResultSchema, type VisionResult } from './vision-result';
 let connection:Promise<IDBDatabase>|undefined;
 function db(){
  if(!connection)connection=new Promise<IDBDatabase>((resolve,reject)=>{
@@ -56,4 +57,14 @@ export async function readPhotos(){
 export async function deletePhoto(id:string){
  const d=await db();const tx=d.transaction('photos','readwrite');const finished=done(tx);
  tx.objectStore('photos').delete(id);await finished;
+}
+export async function savePhotoPrediction(id:string,result:VisionResult){
+ const vision=VisionResultSchema.parse(result);const d=await db();
+ await new Promise<void>((resolve,reject)=>{
+  const tx=d.transaction('photos','readwrite');const store=tx.objectStore('photos');let missing=false;
+  const request=store.get(id);
+  request.onsuccess=()=>{const photo:PhotoRecord|undefined=request.result;if(!photo){missing=true;tx.abort();return;}store.put({...photo,vision});};
+  tx.oncomplete=()=>resolve();
+  tx.onabort=()=>reject(missing?new Error('La foto ya no está guardada.'):tx.error??new Error('No se pudo guardar el resultado del modelo.'));
+ });
 }

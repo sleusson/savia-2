@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { strFromU8, unzipSync } from 'fflate';
 import { createPhotoDatasetArchive, type PhotoRecord } from '../lib/photo-dataset.ts';
+import { rankVisionLogits, VISION_LABELS } from '../lib/vision-result.ts';
 
 const reading = {
   v: 2 as const, boot: 'abcdef01', seq: 4, up: 8000, ts: 1791870000000,
@@ -30,4 +31,20 @@ test('exports original JPEG bytes and the matching labeled sensor snapshot', asy
 
 test('requires at least one labeled photo for export', async () => {
   await assert.rejects(createPhotoDatasetArchive([]), /No hay fotos etiquetadas/);
+});
+
+test('exports model inference separately from the human training label', async () => {
+  const vision = rankVisionLogits(VISION_LABELS.map((_, index) => index === 5 ? 10 : 0), 30);
+  const photo: PhotoRecord = {
+    id: 'capture-inferred', label: 'sana', capturedAt: reading.ts,
+    image: new Blob(['fixture'], { type: 'image/jpeg' }), reading, vision,
+  };
+  const files = unzipSync(await createPhotoDatasetArchive([photo]));
+  const manifest = strFromU8(files['manifest.csv']);
+  assert.match(manifest, /"sana"/);
+  assert.match(manifest, /"Tomato_Bacterial_spot"/);
+  assert.ok(manifest.includes(vision.source));
+  assert.ok(manifest.includes(new Date(vision.analyzedAt).toISOString()));
+  assert.ok(manifest.includes(`"${JSON.stringify(vision.predictions).replaceAll('"', '""')}"`));
+  assert.equal(photo.label, 'sana');
 });

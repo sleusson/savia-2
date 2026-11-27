@@ -7,9 +7,10 @@ salud de hojas de tomate mediante una ESP32-CAM AI Thinker. La infraestructura
 de AWS, el dashboard y la simulación existentes se describen en
 [la guía AWS](../aws/README.md).
 
-**La actividad aún no está terminada ni demostrada.** No se dispone de datos
-etiquetados ni modelos entrenados para ambiente, movimiento o imágenes; tampoco
-hay una matriz de confusión o métricas reales. El software no presenta umbrales
+**La actividad aún no está terminada ni demostrada.** El dashboard incorpora
+visión preentrenada local y un detector ambiental calibrable, pero no se dispone
+de un dataset verificado del cultivo ni modelo de movimiento; tampoco
+hay una matriz de confusión o métricas de precisión propias. El software no presenta umbrales
 de control como predicciones de IA. El firmware de la cámara está preparado
 para capturar JPEG, pero todavía no ejecuta inferencia ni publica resultados. El MCP en el
 ESP32 entrega mediciones locales, no resultados del nodo de visión.
@@ -100,8 +101,17 @@ IndexedDB con la hora y la última lectura disponible del sensor; desde el mismo
 navegador se puede descargar, eliminar o exportar hasta 100 capturas en un ZIP
 con CSV. Cada foto se limita a 5 MB y la exportación a 50 MB. No se suben ni se
 clasifican imágenes automáticamente; las etiquetas son observaciones visuales,
-no diagnósticos. El entrenamiento y la evaluación del modelo siguen pendientes
-hasta recopilar y verificar datos suficientes.
+no diagnósticos.
+
+En cada captura guardada, **Analizar hoja** ejecuta localmente un Swin
+preentrenado, convertido a ONNX, sin enviar la imagen. Muestra tres clases y
+puntuaciones relativas, conserva la etiqueta humana y exporta la predicción
+por separado. La tarjeta ambiental aprende una referencia normal confirmada
+por el usuario (mínimo 60 lecturas durante cinco minutos); no es preentrenada.
+La inferencia visual y su persistencia se comprobaron en navegador de producción.
+Consulta [fuente, licencia, reproducción y límites](../dashboard/README.md#inferencia-local).
+La evaluación con datos propios, el modelo de movimiento y la integración
+Edge en placas siguen pendientes. La webcam no demuestra operación de ESP32-CAM.
 
 ## ESP32-CAM: captura de datos
 
@@ -164,9 +174,10 @@ completo el sistema ni presentar una matriz inventada.
 
 - Probar en vivo la simulación local `v4-sensors` con el dashboard y recopilar
   fotos propias suficientes; revisar y corregir sus etiquetas antes de usarlas.
-- Entrenar e integrar los tres modelos; generar alarmas desde sus predicciones.
+- Evaluar la visión preentrenada y el detector ambiental con datos independientes;
+  entrenar movimiento e integrar modelos Edge; generar alarmas desde predicciones.
 - Integrar la ESP32-CAM con inferencia Edge y telemetría; la webcam del
-  dashboard actualmente solo crea un dataset local, sin inferencia.
+  dashboard ya permite inferencia local, pero no prueba inferencia en la placa.
 - Renovar la sesión AWS y desplegar; verificar MQTT, base de datos, dashboard
   y Telegram con registros reales autorizados y una API adecuadamente privada.
 - Probar en placas reales MCP, cámara, muestreo y reconexión; documentar
