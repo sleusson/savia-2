@@ -39,6 +39,9 @@ function localStorageError(error: unknown) {
   if (error instanceof DOMException && error.name === 'QuotaExceededError') {
     return 'El almacenamiento del navegador está lleno. Exporta o elimina capturas para liberar espacio.';
   }
+  if (error instanceof Error && error.message.includes('Error preparing Blob/File data')) {
+    return 'El navegador no pudo guardar el archivo de la foto al actualizar el análisis o la revisión. La captura no se ha borrado. Exporta tus fotos antes de cambiar de navegador o borrar datos del sitio.';
+  }
   return error instanceof Error ? error.message : 'No se pudo completar la operación local.';
 }
 

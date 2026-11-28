@@ -86,12 +86,28 @@ export async function savePhotoHealthReference(id:string,result:HealthReference|
 }
 async function updatePhoto(id:string,update:(photo:PhotoRecord)=>PhotoRecord,failure:string){
  const d=await db();
+ const image=await new Promise<Blob>((resolve,reject)=>{
+  const tx=d.transaction('photos','readonly');const request=tx.objectStore('photos').get(id);let photo:PhotoRecord|undefined;
+  request.onsuccess=()=>{photo=request.result;};
+  tx.oncomplete=()=>{
+   if(!photo){reject(new Error('La foto ya no está guardada.'));return;}
+   if(!(photo.image instanceof Blob)){reject(new Error('La foto original guardada no es válida.'));return;}
+   resolve(photo.image);
+  };
+  tx.onabort=()=>reject(tx.error??new Error('No se pudo leer la foto original.'));
+ });
+ // Materialize bytes outside the write transaction instead of reusing an IndexedDB Blob backing reference.
+ const storedImage=new Blob([await image.arrayBuffer()],{type:image.type});
  await new Promise<void>((resolve,reject)=>{
-  const tx=d.transaction('photos','readwrite');const store=tx.objectStore('photos');let missing=false;
+  const tx=d.transaction('photos','readwrite');const store=tx.objectStore('photos');let missing=false;let writeError:unknown;
   const request=store.get(id);
-  request.onsuccess=()=>{const photo:PhotoRecord|undefined=request.result;if(!photo){missing=true;tx.abort();return;}store.put(update(photo));};
+  request.onsuccess=()=>{
+   const photo:PhotoRecord|undefined=request.result;if(!photo){missing=true;tx.abort();return;}
+   try{store.put({...update(photo),image:storedImage});}
+   catch(error){writeError=error;tx.abort();}
+  };
   tx.oncomplete=()=>resolve();
-  tx.onabort=()=>reject(missing?new Error('La foto ya no está guardada.'):tx.error??new Error(failure));
+  tx.onabort=()=>reject(missing?new Error('La foto ya no está guardada.'):writeError??tx.error??new Error(failure));
  });
 }
 export async function savePhotoLabel(id:string,label:PhotoLabel){

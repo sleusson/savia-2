@@ -25,6 +25,18 @@ El historial del tablero original se conserva por navegador; no es una consulta 
 
 La sección **Captura local** puede activar la cámara del dispositivo, con permiso explícito del navegador. Las capturas y la última lectura de sensores se guardan en IndexedDB, localmente en ese navegador. Se pueden descargar, borrar, revisar su etiqueta y exportar juntas en un ZIP con CSV. Las etiquetas **Se ve sana**, **Con síntomas visibles** y **Sin revisar** no son diagnósticos. El acceso a cámara requiere `localhost` o HTTPS; no se suben fotos.
 
+Al guardar un análisis o una revisión, se leen los bytes del JPEG original y se crea un Blob nuevo en memoria antes de abrir la transacción de escritura. Esto evita reutilizar la referencia interna de un Blob leído desde IndexedDB, que algunos navegadores rechazan con `Error preparing Blob/File data to be stored in object store`. No se recodifica la imagen ni cambia el formato del historial. La transacción vuelve a leer los metadatos actuales para conservar revisiones concurrentes; si la foto se borró mientras se preparaban sus bytes, no la recrea. Los errores de lectura/escritura se muestran y no borran la captura.
+
+La [regresión nativa de almacenamiento](tests/browser-records.browser.ts) se ejecuta en un origen local de pruebas vacío servido por Vite, desde la consola del navegador:
+
+```js
+await (await import('/tests/browser-records.browser.ts')).verifyPhotoStorage();
+```
+
+Usa IndexedDB real e inyecta el rechazo de referencias Blob reutilizadas. Comprueba el guardado de CLIP/Swin, referencias y etiquetas concurrentes, JPEG idéntico byte a byte, errores síncronos y borrado durante la preparación. Restaura los métodos del navegador y elimina únicamente su fixture; no usa cámara, inferencia ni órdenes MQTT. Es adicional a las 53 pruebas Node, no una evaluación de precisión del modelo.
+
+También se verificó **Analizar hoja** en la compilación de producción con inferencia real CLIP/Swin y el rechazo de Blob reutilizado inyectado: ambos resultados, recorte y matriz se guardaron y persistieron al recargar. El JPEG original conservó sus 21.492 bytes idénticos y el botón volvió a estar habilitado. Se retiró el fixture, sin activar webcam ni enviar órdenes.
+
 ### Captura automática y alertas térmicas
 
 Después de **Activar cámara**, marca **Captura automática solo con planta**. El modo no se conserva al recargar y no solicita permiso ni activa la cámara por su cuenta. Todas las fotos nuevas, manuales y automáticas, requieren una detección positiva de planta en maceta en el mismo fotograma que se guarda. Sin planta, movimiento y alertas no producen una foto; la captura manual muestra el motivo del rechazo.
