@@ -40,6 +40,11 @@ export async function readRecords(hours:number){
 
 const MAX_PHOTOS=100;
 const MAX_PHOTO_BYTES=5*1024*1024;
+// Persist JPEG bytes rather than browser-managed Blob file references. Legacy Blobs remain readable.
+type StoredPhoto=Omit<PhotoRecord,'image'>&{image:Blob|ArrayBuffer};
+function photoRecord(photo:StoredPhoto):PhotoRecord{
+ return {...photo,image:photo.image instanceof ArrayBuffer?new Blob([photo.image],{type:'image/jpeg'}):photo.image};
+}
 export async function savePhoto(photo:PhotoRecord){
  if(!photo.id||!Number.isSafeInteger(photo.capturedAt)||!PHOTO_LABELS.includes(photo.label))throw new Error('Los datos de la captura no son válidos.');
  if(!(photo.image instanceof Blob)||photo.image.type!=='image/jpeg'||photo.image.size===0||photo.image.size>MAX_PHOTO_BYTES)throw new Error('La foto debe ser JPEG y pesar menos de 5 MB.');
@@ -53,11 +58,12 @@ export async function savePhoto(photo:PhotoRecord){
   if(photo.capture.trigger.startsWith('temperatura-')&&(!photo.capture.temperatureEventId||!photo.reading||`temperatura-${temperatureBand(photo.reading.temperature)}`!==photo.capture.trigger))throw new Error('La captura térmica requiere la lectura extrema y su evento.');
   if(photo.capture.trigger.startsWith('humedad-')&&(!photo.capture.humidityEventId||!photo.reading||`humedad-${humidityBand(photo.reading.humidity)}`!==photo.capture.trigger))throw new Error('La captura por humedad requiere la lectura fuera de rango y su evento.');
  }
+ const image=await photo.image.arrayBuffer();
  const d=await db();
  await new Promise<void>((resolve,reject)=>{
   const tx=d.transaction('photos','readwrite');const store=tx.objectStore('photos');let limitExceeded=false;
   const count=store.count();
-  count.onsuccess=()=>{if(count.result>=MAX_PHOTOS){limitExceeded=true;tx.abort();return;}store.add(photo);};
+  count.onsuccess=()=>{if(count.result>=MAX_PHOTOS){limitExceeded=true;tx.abort();return;}store.add({...photo,image});};
   count.onerror=()=>{tx.abort();};
   tx.oncomplete=()=>resolve();
   tx.onabort=()=>reject(limitExceeded?new Error(`Se alcanzó el límite local de ${MAX_PHOTOS} fotos. Exporta y elimina capturas para continuar.`):tx.error??count.error??new Error('No se pudo guardar la foto en este navegador.'));
@@ -66,8 +72,8 @@ export async function savePhoto(photo:PhotoRecord){
 }
 export async function readPhotos(){
  const d=await db();const tx=d.transaction('photos','readonly');const finished=done(tx);
- const photos=await recent<PhotoRecord>(tx.objectStore('photos'),'capturedAt',0,MAX_PHOTOS);
- await finished;return photos;
+ const photos=await recent<StoredPhoto>(tx.objectStore('photos'),'capturedAt',0,MAX_PHOTOS);
+ await finished;return photos.map(photoRecord);
 }
 export async function deletePhoto(id:string){
  const d=await db();const tx=d.transaction('photos','readwrite');const finished=done(tx);
@@ -97,12 +103,12 @@ export async function restorePhotoImage(id:string,file:Blob):Promise<Blob>{
   const tx=d.transaction('photos','readwrite');const store=tx.objectStore('photos');let error:Error|undefined;
   const request=store.get(id);
   request.onsuccess=()=>{
-   const photo:PhotoRecord|undefined=request.result;
+   const photo:StoredPhoto|undefined=request.result;
    if(!photo)error=new Error('La foto ya no está guardada.');
    else if(photo.vision?.crop&&(photo.vision.crop.sourceWidth!==width||photo.vision.crop.sourceHeight!==height))
     error=new Error('Las dimensiones no coinciden con la foto analizada. Selecciona la copia original correcta.');
    if(error){tx.abort();return;}
-   try{store.put({...photo,image});}
+   try{store.put({...photo,image:bytes});}
    catch(reason){error=reason instanceof Error?reason:new Error('No se pudo restaurar la foto.');tx.abort();}
   };
   tx.oncomplete=()=>resolve();
@@ -110,26 +116,27 @@ export async function restorePhotoImage(id:string,file:Blob):Promise<Blob>{
  });
  return image;
 }
-async function updatePhoto(id:string,update:(photo:PhotoRecord)=>PhotoRecord,failure:string){
+async function updatePhoto(id:string,update:(photo:StoredPhoto)=>StoredPhoto,failure:string){
  const d=await db();
- const image=await new Promise<Blob>((resolve,reject)=>{
-  const tx=d.transaction('photos','readonly');const request=tx.objectStore('photos').get(id);let photo:PhotoRecord|undefined;
+ const image=await new Promise<Blob|ArrayBuffer>((resolve,reject)=>{
+  const tx=d.transaction('photos','readonly');const request=tx.objectStore('photos').get(id);let photo:StoredPhoto|undefined;
   request.onsuccess=()=>{photo=request.result;};
   tx.oncomplete=()=>{
    if(!photo){reject(new Error('La foto ya no está guardada.'));return;}
-   if(!(photo.image instanceof Blob)){reject(new Error('La foto original guardada no es válida.'));return;}
+   if(!(photo.image instanceof Blob)&&!(photo.image instanceof ArrayBuffer)){reject(new Error('La foto original guardada no es válida.'));return;}
    resolve(photo.image);
   };
   tx.onabort=()=>reject(tx.error??new Error('No se pudo leer la foto original.'));
  });
- // Materialize bytes outside the write transaction instead of reusing an IndexedDB Blob backing reference.
- const storedImage=new Blob([await image.arrayBuffer()],{type:image.type});
+ // Migrate a readable legacy Blob outside the write transaction; no image decoding or re-encoding.
+ const storedImage=image instanceof Blob?await image.arrayBuffer():image;
  await new Promise<void>((resolve,reject)=>{
   const tx=d.transaction('photos','readwrite');const store=tx.objectStore('photos');let missing=false;let writeError:unknown;
   const request=store.get(id);
   request.onsuccess=()=>{
-   const photo:PhotoRecord|undefined=request.result;if(!photo){missing=true;tx.abort();return;}
-   try{store.put({...update(photo),image:storedImage});}
+   const photo:StoredPhoto|undefined=request.result;if(!photo){missing=true;tx.abort();return;}
+   // A restore in another tab may have replaced the image while legacy bytes were being read.
+   try{store.put({...update(photo),image:photo.image instanceof ArrayBuffer?photo.image:storedImage});}
    catch(error){writeError=error;tx.abort();}
   };
   tx.oncomplete=()=>resolve();

@@ -1,4 +1,4 @@
-import { deletePhoto, readPhotos, restorePhotoImage, savePhoto } from '../lib/browser-records';
+import { deletePhoto, readPhotos, restorePhotoImage, savePhoto, savePhotoLabel } from '../lib/browser-records';
 import { PLANT_DETECTOR_REVISION, PLANT_DETECTOR_SOURCE, selectPlantCrop } from '../lib/plant-detection';
 import { rankVisionLogits, VISION_LABELS } from '../lib/vision-result';
 
@@ -19,11 +19,17 @@ function assert(value: unknown, message: string): asserts value {
   if (!value) throw new Error(message);
 }
 
-export async function verifyPhotoRecovery() {
+export function verifyPhotoRecovery() { return verifyRecovery(false); }
+export function verifyConcurrentLegacyRestore() { return verifyRecovery(true); }
+
+async function verifyRecovery(legacyRace: boolean) {
   const id = `recovery-fixture-${crypto.randomUUID()}`;
   const otherId = `recovery-fixture-${crypto.randomUUID()}`;
   const original = await jpeg(32, 24, '#58a54e');
   const replacement = await jpeg(32, 24, '#d08a50');
+  const originalArrayBuffer = Blob.prototype.arrayBuffer;
+  let database: IDBDatabase | undefined;
+  let resume: (() => void) | undefined;
   const vision = rankVisionLogits(VISION_LABELS.map((_, index) => index === 5 ? 10 : 0), 10);
   vision.crop = selectPlantCrop({
     source: PLANT_DETECTOR_SOURCE, revision: PLANT_DETECTOR_REVISION, inferenceMs: 1,
@@ -54,8 +60,41 @@ export async function verifyPhotoRecovery() {
       missing = error instanceof Error && error.message === 'La foto ya no está guardada.';
     }
     assert(missing, 'No se rechazó un registro inexistente.');
-    return { replacementPersisted: true, metadataPreserved: true, otherPhotoUnchanged: true, invalidCopyRejected: true };
+    const basicResult = { replacementPersisted: true, metadataPreserved: true, otherPhotoUnchanged: true, invalidCopyRejected: true };
+    if (!legacyRace) return basicResult;
+    // A concurrent review must keep the JPEG most recently restored in another tab.
+    database = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('savia-iot-history-v1', 2);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database!.transaction('photos', 'readwrite');
+      transaction.objectStore('photos').put({ ...photo, image: original });
+      transaction.oncomplete = () => resolve();
+      transaction.onabort = () => reject(transaction.error);
+    });
+    let notifyReading!: () => void;
+    const reading = new Promise<void>(resolve => { notifyReading = resolve; });
+    const paused = new Promise<void>(resolve => { resume = resolve; });
+    let first = true;
+    Blob.prototype.arrayBuffer = async function() {
+      if (first) { first = false; notifyReading(); await paused; }
+      return originalArrayBuffer.call(this);
+    };
+    const review = savePhotoLabel(id, 'sintomas-visibles');
+    await reading;
+    try { await restorePhotoImage(id, replacement); } finally { resume?.(); }
+    await review;
+    photo = (await readPhotos()).find(item => item.id === id);
+    const concurrentBytes = new Uint8Array(await photo!.image.arrayBuffer());
+    assert(photo?.label === 'sintomas-visibles' && concurrentBytes.length === replacementBytes.length &&
+      concurrentBytes.every((value, index) => value === replacementBytes[index]), 'Una revisión concurrente deshizo la restauración.');
+    return { ...basicResult, concurrentRestorePreserved: true };
   } finally {
+    resume?.();
+    Blob.prototype.arrayBuffer = originalArrayBuffer;
+    database?.close();
     await deletePhoto(id);
     await deletePhoto(otherId);
   }
