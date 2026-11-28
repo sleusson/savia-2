@@ -2,7 +2,15 @@
 
 **FitoLens: arquitectura, lógica de la aplicación y montaje de dispositivos en Wokwi.** Este documento describe el código implementado del tablero y del nodo de sensores, separando la simulación actual de las integraciones opcionales y los desarrollos pendientes.
 
-Fecha de elaboración: 27 de noviembre de 2026. Base funcional: versión `28475c5`, con alertas de temperatura y humedad y capturas condicionadas a una planta. Incluye la ampliación posterior con el prototipo visual CLIP.
+Fecha de elaboración y última actualización: 27 de noviembre de 2026. Implementación documentada: [versión 6f248d0](https://github.com/sleusson/savia-2/commit/6f248d0f4f2e7407034096905a5fc57efd643414), publicada en [FitoLens](https://sleusson.github.io/savia-2/).
+
+Esta revisión incorpora:
+
+- Captura manual y automática condicionada a detectar una planta, con alertas visibles de temperatura y humedad.
+- Evaluación general CLIP, análisis especializado Swin y su Grad-CAM, identificados por separado.
+- Referencias visuales manuales independientes de las etiquetas del dataset y de las predicciones.
+- Métricas, matriz de confusión con abstenciones y exportación del informe de evaluación.
+- Persistencia local compatible con las fotos anteriores y los controles de ventilación simulada existentes.
 
 ## Application Architecture
 
@@ -21,8 +29,11 @@ flowchart TD
         AUi["React y TypeScript"]
         ARules["Reglas de alertas y captura"]
         AVision["ONNX Runtime Web en Web Worker"]
+        AReview["Revision visual manual y metricas"]
+        AExport["Exportacion del dataset y la evaluacion"]
         ALocalDb[("IndexedDB: lecturas, eventos y fotos")]
         ALocalConfig[("localStorage: calibracion ambiental")]
+        AFiles[("ZIP local: JPEG, CSV e informe JSON")]
     end
     subgraph AServices["Servicios externos de la ruta actual"]
         APages["GitHub Pages: sitio, modelos y WASM"]
@@ -52,6 +63,12 @@ flowchart TD
     ARules -->|"Capturas y resultados"| ALocalDb
     AUi -->|"Lecturas y eventos"| ALocalDb
     ALocalDb -->|"Historial local"| AUi
+    ALocalDb -->|"Fotos y predicciones"| AReview
+    AUi -->|"Referencia visual del usuario"| AReview
+    AReview -->|"Guardar referencia independiente"| ALocalDb
+    AReview -->|"Metricas y matriz de confusion"| AUi
+    ALocalDb -->|"Fotos, resultados y referencias"| AExport
+    AExport -->|"Descarga solicitada por el usuario"| AFiles
     AUi -->|"Guardar referencia"| ALocalConfig
     AMeteo -->|"Pronostico exterior"| AUi
     AEsp -.->|"Otro perfil con certificados"| AIot
@@ -63,20 +80,26 @@ flowchart TD
 
 Las flechas discontinuas representan una ruta alternativa que requiere configuración y despliegue. El perfil Wokwi actual **no envía simultáneamente al broker de pruebas y a AWS**.
 
+Hay tres recorridos distintos: la captura guarda una foto solo con planta detectada; el análisis ejecuta CLIP y después Swin; la revisión manual compara una referencia con el resultado CLIP para calcular métricas. **Revisar referencias, recalcular métricas o exportar el dataset no ejecuta órdenes al ventilador ni envía fotografías a AWS.**
+
 ### Technology Stack Summary
 
 Las versiones siguientes proceden de los manifiestos y de la configuración del proyecto; los rangos con `^` son rangos declarados, no una garantía sobre cualquier instalación futura.
 
 | Capa | Tecnología | Versión/configuración | Propósito |
 |---|---|---|---|
-| Presentación | React y React DOM | `^19.2.6` | Tablero, controles, cámara, historial y resultados. |
+| Presentación | React y React DOM | `19.2.6` | Tablero, controles, cámara, historial, revisión y resultados. |
 | Desarrollo web | TypeScript y Vite | `5.9.3` y `8.0.13` | Tipado y compilación del sitio estático. |
 | Herramientas web | Node.js | `>=22.13.0` | Desarrollo, pruebas y compilación. |
 | Comunicación web | MQTT.js | `^5.16.0` | MQTT sobre WebSocket seguro en el navegador. |
 | Validación | Zod | `^3.25.76` | Validación de telemetría y salidas de los modelos. |
 | Inferencia | ONNX Runtime Web | `1.22.0`, WASM, un hilo | Ejecución local en Web Worker. |
-| Exportación | fflate | `^0.8.3` | Archivo ZIP con imágenes y manifiesto CSV. |
-| Persistencia local | IndexedDB y localStorage | APIs del navegador | Fotografías, lecturas, eventos y calibración. |
+| Detección de presencia | SSD-MobileNet v1 | COCO, categoría planta en maceta | Autorizar capturas; no clasifica salud vegetal. |
+| Evaluación visual general | CLIP ViT-B/32 | Pesos uint8 y prototipos de texto, versión 1 | Comparación zero-shot con abstención, sin diagnóstico universal validado. |
+| Análisis especializado | Swin Tiny | 15 clases de tomate, papa y pimiento | Clasificación especializada y Grad-CAM 7×7. |
+| Evaluación de resultados | TypeScript y Zod | Referencias manuales y esquema de informe 1 | Matriz 3×4, métricas, soporte y exclusiones. |
+| Exportación | fflate | `^0.8.3` | Archivo ZIP con JPEG originales, manifiesto CSV e informe JSON. |
+| Persistencia local | IndexedDB y localStorage | APIs del navegador | Fotografías, predicciones, referencias, lecturas, eventos y calibración. |
 | Nodo virtual | ESP32 y framework Arduino | `espressif32@6.10.0`, placa `esp32dev` | Adquisición de sensores y control local. |
 | Comunicación del ESP32 | PubSubClient y ArduinoJson | `^2.8` y `^7.4.2` | Publicación MQTT y mensajes JSON. |
 | Sensores y pantalla | DHTesp, Adafruit MPU6050 y LiquidCrystal_I2C | Configurados en PlatformIO | DHT22, MPU6050 y LCD I2C. |
@@ -86,6 +109,8 @@ Las versiones siguientes proceden de los manifiestos y de la configuración del 
 ### Data Storage & External Services
 
 - **IndexedDB:** base `savia-iot-history-v1`, versión 2, con almacenes `readings`, `events` y `photos`. Conserva los identificadores anteriores al cambio de nombre a FitoLens. Los datos pertenecen al navegador y al origen web: `localhost` y GitHub Pages no comparten sus fotografías.
+- **Referencias de evaluación:** se guardan en cada foto como `healthReference`, con etiqueta, método `revision-visual-manual` y fecha de revisión. Son opcionales: no requieren una nueva versión de IndexedDB ni se deducen de las etiquetas o predicciones anteriores.
+- **Informe exportado:** `evaluacion-modelo.json` se genera al solicitar el ZIP, con revisión del modelo, fecha de exportación, matriz, métricas y conteos. Es una descarga local, no un archivo guardado en un backend ni una evaluación ejecutada por AWS.
 - **localStorage:** conserva la referencia del modelo estadístico ambiental. No es una base de datos compartida entre usuarios.
 - **MQTT de pruebas:** el ESP32 usa `test.mosquitto.org:1883`; el navegador usa `wss://test.mosquitto.org:8081/mqtt`. Es un servicio público sin autenticación de este prototipo. Solo deben circular datos simulados; no imágenes ni secretos.
 - **Open-Meteo:** aporta clima y pronósticos exteriores de una ubicación seleccionada. No sustituye mediciones del aire dentro del invernadero.
@@ -93,6 +118,19 @@ Las versiones siguientes proceden de los manifiestos y de la configuración del 
 - **Backend de prácticas anteriores:** [server/](../../../../../server/) implementa un servidor HTTP Python y un puente MQTT, con SQLite o PostgreSQL y CSV. Esa ruta y las evidencias anteriores de Ubuntu/AWS son independientes del historial local del tablero actual.
 
 No se confirma un nuevo despliegue de la ruta AWS de la Actividad 4 en esta etapa. La existencia de plantillas o de evidencia de prácticas anteriores no demuestra que esta integración esté operando ahora.
+
+#### Datos persistidos de una fotografía
+
+| Campo | Contenido | Separación de responsabilidades |
+|---|---|---|
+| `image` y `capturedAt` | JPEG original y fecha de captura | La revisión no modifica los píxeles. |
+| `reading` y `capture` | Lectura asociada, disparador, detección e IDs de alerta cuando correspondan | No son etiquetas de salud vegetal. |
+| `label` | `sana`, `sintomas-visibles` o `sin-revisar` | Etiqueta anterior del dataset; no se convierte automáticamente en referencia de evaluación. |
+| `health` | Resultado CLIP, cuatro candidatos, método, revisión y duración | Predicción general, no referencia manual ni diagnóstico confirmado. |
+| `vision` | Clases Swin y mapa Grad-CAM cuando exista | Resultado especializado; su mapa no explica CLIP. |
+| `healthReference` | Referencia visual manual y fecha de revisión | Se guarda, cambia o elimina sin sobrescribir `label`, `health` o `vision`. |
+
+Las métricas se calculan con las fotos cargadas en el navegador; no se persiste una exactitud fija. Cambiar una referencia, reanalizar o eliminar una fotografía actualiza el informe. Las fotografías sin pares evaluables se contabilizan como excluidas, no como aciertos o errores inventados.
 
 ### Key Architectural Decisions
 
@@ -326,6 +364,16 @@ Cada foto puede recibir una referencia visual independiente de CLIP y de la etiq
 La matriz compara tres filas de referencia con cuatro columnas de predicción, incluida incertidumbre. Calcula exactitud total, precisión/recall/F1 por clase y soporte, recall/F1 macro sobre clases representadas, F1 ponderado, cobertura, exactitud sin abstenciones y duración media CLIP. Una abstención cuenta como fallo y falso negativo de la clase de referencia; la cobertura se calcula sobre las fotos evaluadas. Sin denominador válido muestra **No disponible**, no cero ficticio.
 
 Las referencias persisten con método y fecha sin reemplazar etiquetas o predicciones. El ZIP añade `referencia_visual`, `referencia_visual_json` y `evaluacion-modelo.json`, con conteos, métricas, revisión del modelo y fecha de exportación. [Fórmulas y procedimiento](../../../../../dashboard/README.md#métricas-con-referencia-visual-manual).
+
+Procedimiento para obtener resultados propios:
+
+1. Guardar una fotografía válida o abrir una fotografía anterior del dataset.
+2. Abrir **Revisar referencia de evaluación** y examinar el JPEG original, preferiblemente antes del análisis.
+3. Asignar una referencia visual sin copiar la predicción. Si hay enfermedad y deterioro indistinguibles, seleccionar **Mixto o no concluyente**; **Sin referencia** elimina la anotación.
+4. Ejecutar **Analizar hoja** si falta el resultado CLIP y consultar la matriz y el soporte de cada clase.
+5. Exportar las fotos y el CSV para obtener también el informe JSON.
+
+Las exclusiones son mutuamente excluyentes: primero se identifica la falta de referencia, después una referencia mixta/no concluyente y finalmente la ausencia de CLIP. La cobertura y exactitud se calculan sobre los pares evaluables, no sobre todas las fotos guardadas. El JSON usa proporciones de 0 a 1 y `null` cuando no existe denominador; el panel muestra porcentajes y **No disponible**, respectivamente.
 
 Son métricas de concordancia con una **revisión visual manual**, no precisión agronómica medida con diagnóstico experto. Muestras pequeñas, clases ausentes, fotos repetidas, copiar predicciones o excluir imágenes ambiguas introducen sesgo. Este panel no entrena el modelo ni modifica la ventilación.
 
@@ -565,12 +613,14 @@ Para validar el nuevo alcance será necesario reunir datos representativos, defi
 
 ## Evidencia y estado de verificación
 
+- La implementación de referencia se publicó con [el despliegue Pages 46097464771](https://github.com/sleusson/savia-2/actions/runs/46097464771), completado correctamente para el commit `6f248d0f4f2e7407034096905a5fc57efd643414`. El HTML público y los hashes SHA-256 de [JavaScript](../../../../../assets/index-J4QYA9LG.js) y [CSS](../../../../../assets/index-DLGRPPU4.css) coincidieron con la compilación verificada.
 - La base funcional pasó **43 pruebas**; la ampliación CLIP pasó **48 pruebas** y la evaluación con referencia manual **51 pruebas**, comprobación TypeScript y compilación de producción.
 - Se probó el navegador con cámara canvas y MQTT interceptado: alertas visibles sin planta y cero fotos; detección positiva real de una planta de ejemplo; una foto para dos alertas; captura posterior por humedad; rechazo manual sin planta y aceptación manual con planta.
 - Se observaron resultados Swin con **49 valores Grad-CAM**, conservación de IDs de alerta y ausencia de desbordamiento a **390 px**.
 - El prototipo CLIP se ejecutó realmente en producción: aspecto saludable para una planta de ejemplo y posibles signos de enfermedad para hojas con tizón; un esqueleto de hoja seca y una imagen vacía dieron incertidumbre. Una hoja con clorosis también dio posible enfermedad, sin determinar su causa. Son ejemplos funcionales, no métricas ni diagnósticos validados; [fuentes y límites](../../../../../dashboard/public/models/plant-health-clip-6b7c523/README.md#verificación-en-navegador).
 - La evaluación general conservó la etiqueta humana, persistió tras recargar y se incluyó en el ZIP generado desde la interfaz junto al resultado Swin y su mapa. La vista de 390 px no desbordó.
 - Con registros sintéticos se verificaron la matriz y las métricas exactas, edición/eliminación y exclusión de referencias, persistencia, informe JSON y tablas desplazables a 390 px. Esos conteos de prueba no son métricas del cultivo; las referencias/predicciones reales del usuario no se cambiaron.
+- Después de eliminar las nueve fotografías de prueba, la compilación final mostró cero pares evaluables, **No disponible** para exactitud y ninguna matriz con datos ficticios. Solo se eliminaron registros propios de la prueba y se detuvo su servidor temporal.
 - Los modelos se ejecutaron realmente en esas pruebas, pero la cámara y la telemetría eran fixtures. No se activó la webcam real del usuario ni se enviaron órdenes al broker durante la verificación.
 - La documentación registra compilaciones anteriores del nodo virtual y de perfiles físicos. **Compilar no demuestra funcionamiento eléctrico ni comunicación en una placa real.**
 - Sigue pendiente la demostración completa en vivo de **Wokwi v4 → tablero → detección/análisis → orden → ACK** y la evaluación de precisión con un dataset propio.
