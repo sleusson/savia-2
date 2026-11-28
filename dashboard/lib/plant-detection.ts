@@ -17,6 +17,11 @@ export const PlantDetectionSchema = z.object({
 });
 export type PlantDetection = z.infer<typeof PlantDetectionSchema>;
 
+export function requireDetectedPlant(detection: PlantDetection) {
+  PlantDetectionSchema.parse(detection);
+  if (!detection.plants.length) throw new Error('No se detectó una planta en maceta. No se guardó ninguna foto; coloca la planta frente a la cámara y vuelve a intentarlo.');
+}
+
 export function selectPlantDetections(boxes: Float32Array, classes: Float32Array, scores: Float32Array, count: number, inferenceMs: number): PlantDetection {
   if (!Number.isSafeInteger(count) || count < 0 || count > 100 ||
       classes.length !== 100 || scores.length !== 100 || boxes.length !== 400 ||

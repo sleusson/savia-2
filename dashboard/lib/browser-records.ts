@@ -3,7 +3,7 @@ import { PHOTO_LABELS, type PhotoLabel, type PhotoRecord } from './photo-dataset
 import { VisionResultSchema, type VisionResult } from './vision-result';
 import { PlantDetectionSchema } from './plant-detection';
 import { CAPTURE_TRIGGERS } from './automatic-capture';
-import { temperatureBand } from './temperature-alert';
+import { temperatureBand, humidityBand } from './temperature-alert';
 let connection:Promise<IDBDatabase>|undefined;
 function db(){
  if(!connection)connection=new Promise<IDBDatabase>((resolve,reject)=>{
@@ -45,6 +45,7 @@ export async function savePhoto(photo:PhotoRecord){
   PlantDetectionSchema.parse(photo.capture.detector);
   if(!CAPTURE_TRIGGERS.includes(photo.capture.trigger)||!Number.isFinite(photo.capture.motionScore)||photo.capture.motionScore<0||photo.capture.motionScore>1)throw new Error('El evento de captura no es válido.');
   if(photo.capture.trigger.startsWith('temperatura-')&&(!photo.capture.temperatureEventId||!photo.reading||`temperatura-${temperatureBand(photo.reading.temperature)}`!==photo.capture.trigger))throw new Error('La captura térmica requiere la lectura extrema y su evento.');
+  if(photo.capture.trigger.startsWith('humedad-')&&(!photo.capture.humidityEventId||!photo.reading||`humedad-${humidityBand(photo.reading.humidity)}`!==photo.capture.trigger))throw new Error('La captura por humedad requiere la lectura fuera de rango y su evento.');
  }
  const d=await db();
  await new Promise<void>((resolve,reject)=>{

@@ -8,7 +8,8 @@ import { LocalVisionClassifier } from '../lib/local-vision';
 import { visionLabelName, VISION_SOURCE, VISION_SCORE_THRESHOLD, type VisionResult } from '../lib/vision-result';
 import VisionHeatmap from './vision-heatmap';
 import { AutomaticCaptureGate, MOTION_THRESHOLD, visualMotionScore } from '../lib/automatic-capture';
-import { isRecentTemperatureReading, type TemperatureAlert } from '../lib/temperature-alert';
+import { isRecentTemperatureReading, isRecentHumidityReading, type TemperatureAlert, type HumidityAlert } from '../lib/temperature-alert';
+import { requireDetectedPlant, type PlantDetection } from '../lib/plant-detection';
 
 const labelNames: Record<PhotoLabel, string> = {
   sana: 'Se ve sana',
@@ -38,7 +39,7 @@ function localStorageError(error: unknown) {
   return error instanceof Error ? error.message : 'No se pudo completar la operación local.';
 }
 
-export default function CameraSection({ reading, onPrediction, temperatureAlert }: { reading: Reading | null; onPrediction: (result: VisionResult) => string; temperatureAlert: TemperatureAlert | null }) {
+export default function CameraSection({ reading, onPrediction, temperatureAlert, humidityAlert }: { reading: Reading | null; onPrediction: (result: VisionResult) => string; temperatureAlert: TemperatureAlert | null; humidityAlert: HumidityAlert | null }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const photoUrlRef = useRef('');
@@ -65,8 +66,8 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert 
   const [automatic, setAutomatic] = useState(false);
   const [observing, setObserving] = useState(false);
   const [autoNotice, setAutoNotice] = useState('');
-  const latestRef = useRef({ reading, onPrediction, photos, temperatureAlert });
-  latestRef.current = { reading, onPrediction, photos, temperatureAlert };
+  const latestRef = useRef({ reading, onPrediction, photos, temperatureAlert, humidityAlert });
+  latestRef.current = { reading, onPrediction, photos, temperatureAlert, humidityAlert };
 
   useEffect(() => {
     mountedRef.current = true;
@@ -155,7 +156,8 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert 
     return canvas;
   }
 
-  async function saveFrame(canvas: HTMLCanvasElement, details: Pick<PhotoRecord, 'label' | 'capturedAt' | 'reading' | 'capture'>): Promise<PhotoRecord> {
+  async function saveFrame(canvas: HTMLCanvasElement, details: Pick<PhotoRecord, 'label' | 'capturedAt' | 'reading' | 'capture'>, detector: PlantDetection, stream: MediaStream | null): Promise<PhotoRecord> {
+    requireDetectedPlant(detector);
     if (!datasetReady) throw new Error('Espera a que termine de cargar el almacenamiento local.');
     if (latestRef.current.photos.length >= 100) throw new Error('Se alcanzó el límite local de 100 fotos. Exporta y elimina capturas para continuar.');
     setSaving(true);
@@ -163,7 +165,8 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert 
     try {
       const photo = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9));
       if (!photo) throw new Error('No se pudo generar la fotografía. Vuelve a intentarlo.');
-      if (!mountedRef.current || (details.capture && !automaticRef.current)) throw new Error('La captura automática fue interrumpida.');
+      if (!mountedRef.current || !stream || streamRef.current !== stream || !stream.getVideoTracks().some(track => track.readyState === 'live') ||
+          (details.capture && !automaticRef.current)) throw new Error('La captura fue interrumpida.');
       const record: PhotoRecord = { id: crypto.randomUUID(), image: photo, ...details };
       await savePhoto(record);
       if (mountedRef.current) {
@@ -184,12 +187,26 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert 
   async function capturePhoto() {
     if (operationRef.current) { setDatasetError('Espera a que termine la operación de cámara actual.'); return; }
     operationRef.current = true;
+    setObserving(true);
+    setDatasetError('');
     try {
-      await saveFrame(cameraFrame(), { label: selectedLabel, capturedAt: Date.now(), reading: latestRef.current.reading });
+      const stream = streamRef.current;
+      const frame = cameraFrame();
+      const capturedAt = Date.now();
+      const readingSnapshot = latestRef.current.reading;
+      setAutoNotice('Comprobando que hay una planta en maceta antes de guardar la foto…');
+      detectorRef.current ??= new LocalVisionClassifier();
+      const detector = await detectorRef.current.detectPlants(frame);
+      await saveFrame(frame, { label: selectedLabel, capturedAt, reading: readingSnapshot }, detector, stream);
+      if (mountedRef.current) setAutoNotice('Foto manual guardada: planta en maceta detectada.');
     } catch (captureError) {
-      if (mountedRef.current) setDatasetError(localStorageError(captureError));
+      if (mountedRef.current) {
+        setDatasetError(localStorageError(captureError));
+        setAutoNotice('No se guardó ninguna foto.');
+      }
     } finally {
       operationRef.current = false;
+      if (mountedRef.current) setObserving(false);
     }
   }
 
@@ -300,9 +317,11 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert 
       try {
         if (!sampleContext) throw new Error('No se pudo preparar la detección de movimiento.');
         const frame = cameraFrame();
+        const stream = streamRef.current;
         const capturedAt = Date.now();
         const readingSnapshot = latestRef.current.reading;
         const temperatureAtFrame = latestRef.current.temperatureAlert;
+        const humidityAtFrame = latestRef.current.humidityAlert;
         sampleContext.drawImage(frame, 0, 0, sample.width, sample.height);
         const rgba = sampleContext.getImageData(0, 0, sample.width, sample.height).data;
         const gray = new Uint8Array(sample.width * sample.height);
@@ -318,19 +337,22 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert 
         if (!canAct()) return;
         const thermal = temperatureAtFrame && latestRef.current.temperatureAlert?.id === temperatureAtFrame.id &&
           isRecentTemperatureReading(temperatureAtFrame.reading, Date.now()) ? temperatureAtFrame : null;
+        const moisture = humidityAtFrame && latestRef.current.humidityAlert?.id === humidityAtFrame.id &&
+          isRecentHumidityReading(humidityAtFrame.reading, Date.now()) ? humidityAtFrame : null;
         const captureClock = performance.now();
-        const trigger = gate.observe(detector.plants.length > 0, motionScore >= MOTION_THRESHOLD, captureClock, thermal);
+        const trigger = gate.observe(detector.plants.length > 0, motionScore >= MOTION_THRESHOLD, captureClock, thermal, moisture);
         setAutoNotice(detector.plants.length
           ? `Planta en maceta detectada (${(detector.plants[0].score * 100).toFixed(1)} %). Máximo una foto cada 30 segundos.`
-          : 'Observando: sin planta en maceta detectada. Captura si aparece una o hay movimiento significativo.');
+          : 'Sin planta en maceta detectada: no se toma ninguna foto, aunque haya movimiento o alerta de temperatura o humedad.');
         if (trigger) {
           setAutoNotice(`Captura automática por ${trigger}; guardando y analizando…`);
           const photo = await saveFrame(frame, {
             label: 'sin-revisar', capturedAt,
-            reading: trigger.startsWith('temperatura-') && thermal ? thermal.reading : readingSnapshot,
-            capture: { trigger, motionScore, detector, ...(thermal ? { temperatureEventId: thermal.id } : {}) },
-          });
-          gate.recordCapture(detector.plants.length > 0, captureClock, thermal);
+            reading: trigger.startsWith('temperatura-') && thermal ? thermal.reading
+              : trigger.startsWith('humedad-') && moisture ? moisture.reading : readingSnapshot,
+            capture: { trigger, motionScore, detector, ...(thermal ? { temperatureEventId: thermal.id } : {}), ...(moisture ? { humidityEventId: moisture.id } : {}) },
+          }, detector, stream);
+          gate.recordCapture(detector.plants.length > 0, captureClock, thermal, moisture);
           if (canAct()) await processPhoto(photo, canAct, detector.plants.length > 0);
           if (canAct()) {
             if (latestRef.current.photos.length >= 100) throw new Error('Se alcanzó el límite local de 100 fotos. Exporta y elimina capturas para continuar.');
@@ -376,7 +398,7 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert 
           {!streaming && <div className="camera-placeholder"><CameraOff size={28}/><span>La cámara está apagada</span></div>}
         </div>
         <div className="camera-controls">
-          <fieldset className="camera-labels" disabled={saving || automatic}>
+          <fieldset className="camera-labels" disabled={saving || automatic || observing}>
             <legend>Etiqueta visual de esta captura</legend>
             {PHOTO_LABELS.map(label => (
               <label key={label}>
@@ -391,7 +413,7 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert 
                   <Camera size={17}/>{starting ? 'Solicitando permiso…' : 'Activar cámara'}
                 </button>
               : <>
-                  <button className="button lime" onClick={capturePhoto} disabled={automatic || observing || analyzingId !== null || !datasetReady || saving || photos.length >= 100}><Camera size={17}/>{saving ? 'Guardando…' : 'Capturar y guardar'}</button>
+                  <button className="button lime" onClick={capturePhoto} disabled={automatic || observing || analyzingId !== null || !datasetReady || saving || photos.length >= 100}><Camera size={17}/>{saving ? 'Guardando…' : observing ? 'Comprobando planta…' : 'Capturar y guardar'}</button>
                   <button className="button secondary" onClick={stopCamera}><CameraOff size={16}/>Apagar</button>
                 </>}
             {photoUrl && <a className="button secondary" href={photoUrl} download="fitolens-captura.jpg"><Download size={16}/>Descargar foto</a>}
@@ -408,12 +430,12 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert 
                   automaticRef.current = true;
                   setAutomatic(true);
                 }}/>
-              Detectar planta, movimiento o temperatura extrema
+              Captura automática solo con planta
             </label>
-            <p className="camera-note">Al aparecer una planta, detectar movimiento o recibir temperatura &lt;20 °C o &gt;60 °C, guarda una foto «Sin revisar», la analiza y genera Grad-CAM. Una foto por episodio térmico; máximo una cada 30 s y un solo análisis a la vez. Se pausa al ocultar esta pestaña y se detiene al apagar la cámara, ante un error o al llenar las 100 fotos.</p>
+            <p className="camera-note">Todas las fotos, incluidas las manuales, requieren detectar una planta en maceta. Con planta presente, su aparición, movimiento, temperatura &lt;20 °C o &gt;60 °C, o humedad &lt;50 % o &gt;85 % pueden disparar una foto «Sin revisar» con análisis y Grad-CAM. Sin planta no se captura, pero sí se muestran las alertas. Máximo una automática cada 30 s y una por episodio de alerta; si ambas alertas coinciden, la misma foto cubre las dos. Se pausa al ocultar la pestaña y se detiene al apagar la cámara, ante un error o al llenar las 100 fotos.</p>
           </fieldset>
           {autoNotice && <p className="camera-note" role="status">{autoNotice}</p>}
-          {temperatureAlert && (!streaming || !automatic) && <p className="camera-error" role="status">Hay una alerta térmica. Para capturar y analizar una foto, activa la cámara y marca el modo automático. No se activa la webcam sin tu permiso.</p>}
+          {(temperatureAlert || humidityAlert) && (!streaming || !automatic) && <p className="camera-error" role="status">Hay una alerta de temperatura o humedad. Para capturar y analizar una foto, activa la cámara, coloca una planta en maceta frente a ella y marca el modo automático. No se activa la webcam sin tu permiso.</p>}
           {error && <p className="camera-error" role="alert">{error}</p>}
           {photoUrl
             ? <div className="camera-captured"><img src={photoUrl} alt={`Captura tomada el ${capturedAt}`}/><span>Capturada {capturedAt}</span></div>

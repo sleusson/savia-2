@@ -81,3 +81,19 @@ test('exports the extreme sensor snapshot and thermal event associated with a ph
   assert.match(manifest, /"temperatura-baja"/);
   assert.ok(manifest.includes(`"${eventId}"`));
 });
+
+test('exports the humidity snapshot and both event IDs for simultaneous alerts', async () => {
+  const photo: PhotoRecord = {
+    id: 'humidity', label: 'sin-revisar', capturedAt: reading.ts,
+    image: new Blob(['fixture'], { type: 'image/jpeg' }), reading: { ...reading, temperature: 19, humidity: 90 },
+    capture: { trigger: 'humedad-alta', motionScore: 0, humidityEventId: 'abcdef01:4:humidity', temperatureEventId: 'abcdef01:4:temperature', detector: {
+      source: 'onnx/models', revision: 'c5cae0f1942c8d7727372c7b1f6b485aa39e4421', inferenceMs: 15,
+      plants: [{ score: 0.8, box: [0.1, 0.1, 0.9, 0.9] }],
+    } },
+  };
+  const manifest = strFromU8(unzipSync(await createPhotoDatasetArchive([photo]))['manifest.csv']);
+  assert.match(manifest, /evento_humedad/);
+  assert.match(manifest, /"19","90"/);
+  assert.match(manifest, /"humedad-alta"/);
+  assert.match(manifest, /"abcdef01:4:temperature","abcdef01:4:humidity"/);
+});
