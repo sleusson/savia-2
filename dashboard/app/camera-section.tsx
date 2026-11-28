@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { Camera, CameraOff, Download, ShieldCheck, Trash2 } from 'lucide-react';
-import { deletePhoto, readPhotos, savePhoto, savePhotoPrediction, savePhotoLabel, savePhotoHealth, savePhotoHealthReference } from '../lib/browser-records';
+import { deletePhoto, readPhotos, savePhoto, savePhotoPrediction, savePhotoLabel, savePhotoHealth, savePhotoHealthReference, restorePhotoImage } from '../lib/browser-records';
 import { createPhotoDatasetArchive, PHOTO_LABELS, type PhotoLabel, type PhotoRecord } from '../lib/photo-dataset';
 import type { Reading } from '../lib/protocol';
 import { LocalVisionClassifier } from '../lib/local-vision';
@@ -68,6 +68,7 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert,
   const [datasetReady, setDatasetReady] = useState(false);
   const [metricsReady, setMetricsReady] = useState(false);
   const [reviewingReferenceId, setReviewingReferenceId] = useState<string | null>(null);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
   const [selectedLabel, setSelectedLabel] = useState<PhotoLabel>('sana');
   const [analyzingId, setAnalyzingId] = useState<string | null>(null);
   const [analysisNotice, setAnalysisNotice] = useState('');
@@ -329,6 +330,27 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert,
     }
   }
 
+  async function restorePhoto(photo: PhotoRecord, file: File) {
+    if (operationRef.current) { setDatasetError('Espera a que termine la operación de cámara actual.'); return; }
+    if (!window.confirm('¿Esta copia es exactamente el JPEG original de esta foto? Se reemplazará la imagen guardada y se conservarán sus resultados, referencias y lecturas. Una foto diferente puede hacer que esos datos sean incorrectos.')) return;
+    operationRef.current = true;
+    setRestoringId(photo.id);
+    setDatasetError('');
+    setAnalysisNotice('');
+    try {
+      const image = await restorePhotoImage(photo.id, file);
+      if (mountedRef.current) {
+        setPhotos(current => current.map(item => item.id === photo.id ? { ...item, image } : item));
+        setAnalysisNotice('Foto original restaurada. Puedes volver a analizarla.');
+      }
+    } catch (restoreError) {
+      if (mountedRef.current) setDatasetError(localStorageError(restoreError));
+    } finally {
+      operationRef.current = false;
+      if (mountedRef.current) setRestoringId(null);
+    }
+  }
+
   useEffect(() => {
     if (!automatic || !streaming) return;
     automaticRef.current = true;
@@ -451,7 +473,7 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert,
                   <Camera size={17}/>{starting ? 'Solicitando permiso…' : 'Activar cámara'}
                 </button>
               : <>
-                  <button className="button lime" onClick={capturePhoto} disabled={automatic || observing || analyzingId !== null || !datasetReady || saving || photos.length >= 100}><Camera size={17}/>{saving ? 'Guardando…' : observing ? 'Comprobando planta…' : 'Capturar y guardar'}</button>
+                  <button className="button lime" onClick={capturePhoto} disabled={automatic || observing || analyzingId !== null || restoringId !== null || !datasetReady || saving || photos.length >= 100}><Camera size={17}/>{saving ? 'Guardando…' : observing ? 'Comprobando planta…' : 'Capturar y guardar'}</button>
                   <button className="button secondary" onClick={stopCamera}><CameraOff size={16}/>Apagar</button>
                 </>}
             {photoUrl && <a className="button secondary" href={photoUrl} download="fitolens-captura.jpg"><Download size={16}/>Descargar foto</a>}
@@ -460,7 +482,7 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert,
             <legend>Captura y análisis automáticos</legend>
             <label>
               <input type="checkbox" checked={automatic}
-                disabled={!automatic && (!streaming || !datasetReady || saving || observing || analyzingId !== null || photos.length >= 100)}
+                disabled={!automatic && (!streaming || !datasetReady || saving || observing || analyzingId !== null || restoringId !== null || photos.length >= 100)}
                 onChange={event => {
                   if (!event.target.checked) { stopAutomatic(); return; }
                   if (operationRef.current) { setDatasetError('Espera a que termine la operación de cámara actual.'); return; }
@@ -483,7 +505,7 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert,
       <div className="photo-dataset">
         <div className="photo-dataset-heading">
           <div><h3>Dataset local</h3><p>{photos.length} de 100 fotos guardadas en este navegador.</p></div>
-          <button className="button secondary" onClick={exportDataset} disabled={!photos.length || exporting || reviewingReferenceId !== null}>
+          <button className="button secondary" onClick={exportDataset} disabled={!photos.length || exporting || reviewingReferenceId !== null || restoringId !== null}>
             <Download size={16}/>{exporting ? 'Preparando…' : 'Exportar fotos y CSV'}
           </button>
         </div>
@@ -496,7 +518,7 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert,
                 <div><strong>{labelNames[photo.label]}</strong><span>{new Date(photo.capturedAt).toLocaleString('es-CO')}</span>
                   {photo.capture && <small>Automática por {photo.capture.trigger} · {photo.capture.detector.plants.length ? 'planta en maceta detectada' : 'sin planta detectada'}</small>}
                   <label className="photo-review">Revisar etiqueta
-                    <select value={photo.label} onChange={event => {
+                    <select value={photo.label} disabled={restoringId !== null} onChange={event => {
                       const label = PHOTO_LABELS.find(value => value === event.target.value);
                       if (label) void reviewPhoto(photo, label);
                     }}>
@@ -504,8 +526,20 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert,
                     </select>
                   </label>
                   <HealthReferenceReview photo={photo}
-                    disabled={automatic || observing || saving || analyzingId !== null || reviewingReferenceId !== null}
+                    disabled={automatic || observing || saving || analyzingId !== null || reviewingReferenceId !== null || restoringId !== null}
                     onReview={value => { void reviewHealthReference(photo, value); }}/>
+                  <details>
+                    <summary>Restaurar foto desde una copia</summary>
+                    <small>Solo selecciona el JPEG original exacto de esta captura. Si eliges otra imagen, las lecturas y resultados guardados podrían no corresponder.</small>
+                    <label className="photo-review">Copia JPEG original
+                      <input type="file" accept="image/jpeg,.jpg,.jpeg" style={{ maxWidth: '100%' }} disabled={automatic || observing || saving || analyzingId !== null || reviewingReferenceId !== null || restoringId !== null}
+                        onChange={event => {
+                          const file = event.currentTarget.files?.[0];
+                          event.currentTarget.value = '';
+                          if (file) void restorePhoto(photo, file);
+                        }}/>
+                    </label>
+                  </details>
                   <small>{photo.reading
                     ? `Lectura #${photo.reading.seq} · ${photo.reading.temperature?.toFixed(1) ?? '—'} °C · ${photo.reading.humidity?.toFixed(1) ?? '—'} % HR`
                     : 'Sin lectura ambiental asociada'}</small>
@@ -525,9 +559,9 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert,
                     <VisionHeatmap photo={photo}/>
                   </div>}
                 </div>
-                <button className="button secondary analyze-photo" disabled={automatic || observing || saving || analyzingId !== null || reviewingReferenceId !== null} onClick={() => analyzePhoto(photo)}>{analyzingId === photo.id ? 'Analizando…' : 'Analizar hoja'}</button>
+                <button className="button secondary analyze-photo" disabled={automatic || observing || saving || analyzingId !== null || reviewingReferenceId !== null || restoringId !== null} onClick={() => analyzePhoto(photo)}>{analyzingId === photo.id ? 'Analizando…' : 'Analizar hoja'}</button>
                 <button className="icon-button" aria-label={`Descargar foto ${labelNames[photo.label]}`} onClick={() => downloadPhoto(photo)}><Download size={15}/></button>
-                <button className="icon-button" disabled={analyzingId === photo.id || reviewingReferenceId === photo.id} aria-label={`Eliminar foto ${labelNames[photo.label]}`} onClick={() => removePhoto(photo)}><Trash2 size={15}/></button>
+                <button className="icon-button" disabled={analyzingId === photo.id || reviewingReferenceId === photo.id || restoringId === photo.id} aria-label={`Eliminar foto ${labelNames[photo.label]}`} onClick={() => removePhoto(photo)}><Trash2 size={15}/></button>
               </li>
             ))}</ul>
           : <p className="camera-note">Aún no hay fotos. Las automáticas quedan «Sin revisar»; puedes etiquetarlas después. No se envían al servidor.</p>}

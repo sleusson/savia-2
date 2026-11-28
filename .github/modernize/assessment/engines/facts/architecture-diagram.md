@@ -424,6 +424,8 @@ Cada foto conserva el JPEG, fecha, etiqueta y snapshot de sensores. Puede añadi
 
 La revisión de etiqueta y el guardado de predicciones preservan el resto del registro mediante actualización transaccional. Antes de escribir, se materializan los bytes del JPEG original en un Blob nuevo fuera de la transacción para evitar el rechazo de referencias Blob reutilizadas desde IndexedDB. No se recodifica el JPEG ni cambia el esquema del historial. La escritura vuelve a leer los metadatos actuales y rechaza el guardado si la foto fue eliminada durante la preparación; los errores no borran el registro.
 
+Una captura cuyo JPEG no se puede leer puede restaurarse desde una copia original elegida y confirmada por el usuario, con escritura transaccional de ese único registro. Se valida el JPEG y sus dimensiones cuando existe un recorte previo; las dimensiones no prueban identidad. Se preservan los metadatos asociados, por lo que elegir otra imagen daría resultados engañosos. Sin copia no se pueden reconstruir los píxeles perdidos.
+
 El ZIP mantiene los originales por etiqueta y un `manifest.csv`. Las columnas de procedencia incluyen `disparador`, `movimiento_visual`, `deteccion_planta_json`, `evento_temperatura`, `evento_humedad`, `gradcam_json` y `recorte_planta_json`.
 
 Las fotografías históricas no se borran al cambiar la política. Una foto automática antigua sin planta puede analizarse de nuevo, pero no solicita ventilación. Las nuevas capturas sin planta están bloqueadas.

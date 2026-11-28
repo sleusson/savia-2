@@ -6,6 +6,7 @@ import { CAPTURE_TRIGGERS } from './automatic-capture';
 import { temperatureBand, humidityBand } from './temperature-alert';
 import { PlantHealthSchema, type PlantHealth } from './plant-health';
 import { HealthReferenceSchema, type HealthReference } from './plant-health-evaluation';
+import { loadPhotoImage } from './photo-image';
 let connection:Promise<IDBDatabase>|undefined;
 function db(){
  if(!connection)connection=new Promise<IDBDatabase>((resolve,reject)=>{
@@ -83,6 +84,31 @@ export async function savePhotoHealth(id:string,result:PlantHealth){
 export async function savePhotoHealthReference(id:string,result:HealthReference|undefined){
  const healthReference=result===undefined?undefined:HealthReferenceSchema.parse(result);
  await updatePhoto(id,photo=>({...photo,healthReference}),'No se pudo guardar la referencia visual.');
+}
+export async function restorePhotoImage(id:string,file:Blob):Promise<Blob>{
+ if(file.size===0||file.size>MAX_PHOTO_BYTES)throw new Error('La copia debe ser un JPEG de hasta 5 MB.');
+ const bytes=await file.arrayBuffer();const header=new Uint8Array(bytes,0,Math.min(3,bytes.byteLength));
+ if(header.length<3||header[0]!==0xff||header[1]!==0xd8||header[2]!==0xff)throw new Error('La copia seleccionada no es un JPEG válido.');
+ const image=new Blob([bytes],{type:'image/jpeg'});
+ const decoded=await loadPhotoImage(image);
+ const width=decoded.width,height=decoded.height;decoded.close();
+ const d=await db();
+ await new Promise<void>((resolve,reject)=>{
+  const tx=d.transaction('photos','readwrite');const store=tx.objectStore('photos');let error:Error|undefined;
+  const request=store.get(id);
+  request.onsuccess=()=>{
+   const photo:PhotoRecord|undefined=request.result;
+   if(!photo)error=new Error('La foto ya no está guardada.');
+   else if(photo.vision?.crop&&(photo.vision.crop.sourceWidth!==width||photo.vision.crop.sourceHeight!==height))
+    error=new Error('Las dimensiones no coinciden con la foto analizada. Selecciona la copia original correcta.');
+   if(error){tx.abort();return;}
+   try{store.put({...photo,image});}
+   catch(reason){error=reason instanceof Error?reason:new Error('No se pudo restaurar la foto.');tx.abort();}
+  };
+  tx.oncomplete=()=>resolve();
+  tx.onabort=()=>reject(error??tx.error??new Error('No se pudo restaurar la foto.'));
+ });
+ return image;
 }
 async function updatePhoto(id:string,update:(photo:PhotoRecord)=>PhotoRecord,failure:string){
  const d=await db();

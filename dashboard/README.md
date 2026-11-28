@@ -39,6 +39,12 @@ También se verificó **Analizar hoja** en la compilación de producción con in
 
 Si `createImageBitmap` no puede leer un Blob JPEG, la aplicación intenta decodificar la imagen con un elemento `Image` y una URL temporal, tanto para el análisis como para el mapa. Si ambas vías fallan, muestra el error en lugar de inventar resultados. La ruta alternativa se verificó con el error de `createImageBitmap` simulado y modelos reales; queda pendiente confirmar el caso en la instalación de Safari afectada. La prueba de decodificación aislada puede ejecutarse en el origen local de pruebas con `await (await import('/tests/photo-image.browser.ts')).verifyPhotoImageFallback()`.
 
+#### Restaurar una foto desde una copia
+
+Si una captura guardada no puede leerse y cuentas con su JPEG original exacto, abre **Restaurar foto desde una copia** en ese registro y selecciona el archivo. Confirma únicamente si corresponde a esa misma captura: se conserva la etiqueta, lectura de sensores, referencias y predicciones existentes. El sistema comprueba JPEG válido, máximo 5 MB y, si existe un recorte Swin previo, dimensiones iguales; **no puede comprobar que una copia de las mismas dimensiones sea idéntica cuando el original guardado no es legible**. Elegir otra foto asociaría resultados incorrectos. La copia se guarda localmente sin subirse y solo afecta al registro elegido. Repite el análisis tras restaurar.
+
+Esta función permite recuperar una foto para la que ya exista copia; no recupera archivos sin respaldo ni demuestra la causa del fallo de Safari. Si falla la restauración, el registro anterior no se reemplaza. La prueba local de almacenamiento `await (await import('/tests/photo-recovery.browser.ts')).verifyPhotoRecovery()` verifica la operación, la conservación de metadatos y el rechazo de copias inválidas o con dimensiones distintas.
+
 ### Captura automática y alertas térmicas
 
 Después de **Activar cámara**, marca **Captura automática solo con planta**. El modo no se conserva al recargar y no solicita permiso ni activa la cámara por su cuenta. Todas las fotos nuevas, manuales y automáticas, requieren una detección positiva de planta en maceta en el mismo fotograma que se guarda. Sin planta, movimiento y alertas no producen una foto; la captura manual muestra el motivo del rechazo.
