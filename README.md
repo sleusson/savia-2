@@ -2,7 +2,7 @@
 
 Proyecto académico de **Inteligencia Artificial Aplicada a Internet de las Cosas**. Simulamos un ESP32 con sensor DHT22 para registrar la temperatura y la humedad relativa del **aire** en un invernadero de tomates. El ESP32 aplica una regla local de ventilación; un LED representa el actuador.
 
-**Equipo:** Natalia Hernández Piedrahita, Sidney Leonardo Leusson Angulo, José Fernando Luque Cajiao y Jarvin David Alvarado Garcés.  
+**Equipo:** Sidney Leonardo Leusson Angulo.  
 **Docente:** Jhorman Andrés Villanueva Vivas.
 
 [Simulación en Wokwi](https://wokwi.com/projects/477744536654042113) · [Tablero FitoLens](https://sleusson.github.io/savia-2/) · [Implementación y evidencia](CHECKLIST_ENTREGA_PRACTICA_1.md)
