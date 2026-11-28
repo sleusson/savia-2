@@ -82,7 +82,7 @@ export class LocalVisionClassifier {
       this.pending = { id, resolve, reject, timer };
       worker.postMessage({
         id, pixels,
-        modelUrl: new URL(`${import.meta.env.BASE_URL}models/plant-swin-40c6d98/plant-int8.onnx`, document.baseURI).href,
+        modelUrl: new URL(`${import.meta.env.BASE_URL}models/plant-swin-40c6d98/plant-gradcam-int8.onnx`, document.baseURI).href,
       }, [pixels.buffer]);
     });
   }

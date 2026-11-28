@@ -1,4 +1,4 @@
-# Actividad 4: Savia IoT para un invernadero de tomate
+# Actividad 4: FitoLens (antes Savia IoT) para un invernadero de tomate
 
 ## Caso y estado
 
@@ -104,11 +104,18 @@ clasifican imágenes automáticamente; las etiquetas son observaciones visuales,
 no diagnósticos.
 
 En cada captura guardada, **Analizar hoja** ejecuta localmente un Swin
-preentrenado, convertido a ONNX, sin enviar la imagen. Muestra tres clases y
-puntuaciones relativas, conserva la etiqueta humana y exporta la predicción
-por separado. La tarjeta ambiental aprende una referencia normal confirmada
+preentrenado, convertido a ONNX, sin enviar la imagen. Muestra tres clases,
+puntuaciones relativas y Grad-CAM de la clase principal, conserva la etiqueta
+humana y exporta la predicción y los 49 valores del mapa por separado.
+Una clase de tomate no saludable ≥70 % solicita ventilación durante tres minutos
+únicamente con telemetría reciente `simulation=true` y sin órdenes pendientes.
+Una clase saludable no envía órdenes; recargar tampoco repite la acción.
+La tarjeta ambiental aprende una referencia normal confirmada
 por el usuario (mínimo 60 lecturas durante cinco minutos); no es preentrenada.
-La inferencia visual y su persistencia se comprobaron en navegador de producción.
+La inferencia visual, Grad-CAM y su persistencia se comprobaron en navegador de
+producción; el recorrido de órdenes/ACK se probó con MQTT y clasificaciones
+sintéticos, no con una nueva sesión en vivo de Wokwi. Ventilar no es un tratamiento
+probado de enfermedad y esta configuración no debe controlar hardware físico.
 Consulta [fuente, licencia, reproducción y límites](../dashboard/README.md#inferencia-local).
 La evaluación con datos propios, el modelo de movimiento y la integración
 Edge en placas siguen pendientes. La webcam no demuestra operación de ESP32-CAM.

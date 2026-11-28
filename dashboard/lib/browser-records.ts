@@ -8,7 +8,7 @@ function db(){
   req.onupgradeneeded=()=>{const d=req.result;if(!d.objectStoreNames.contains('readings')){const r=d.createObjectStore('readings',{keyPath:['boot','seq']});r.createIndex('ts','ts');}if(!d.objectStoreNames.contains('events')){const e=d.createObjectStore('events',{keyPath:'id'});e.createIndex('at','at');}if(!d.objectStoreNames.contains('photos')){const p=d.createObjectStore('photos',{keyPath:'id'});p.createIndex('capturedAt','capturedAt');}};
   req.onsuccess=()=>{req.result.onversionchange=()=>{req.result.close();connection=undefined;};resolve(req.result);};
   req.onerror=()=>{connection=undefined;reject(req.error);};
-  req.onblocked=()=>{connection=undefined;reject(new Error('Cierra otras pestañas de Savia IoT para actualizar el historial.'));};
+  req.onblocked=()=>{connection=undefined;reject(new Error('Cierra otras pestañas de FitoLens para actualizar el historial.'));};
  });
  return connection;
 }

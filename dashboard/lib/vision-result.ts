@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 export const VISION_SOURCE = 'gianlab/swin-tiny-patch4-window7-224-finetuned-plantdisease';
 export const VISION_REVISION = '40c6d98b4c29bb08f61776895ee0488d039988b0';
+export const VISION_SCORE_THRESHOLD = 0.7;
 export const VISION_LABELS = [
   'Pepper__bell___Bacterial_spot', 'Pepper__bell___healthy',
   'Potato___Early_blight', 'Potato___Late_blight', 'Potato___healthy',
@@ -19,7 +20,14 @@ export const VisionResultSchema = z.object({
   predictions: z.array(z.object({
     label: z.enum(VISION_LABELS), score: z.number().finite().min(0).max(1),
   }).strict()).length(3),
-}).strict();
+  heatmap: z.object({
+    method: z.literal('Grad-CAM'),
+    targetLayer: z.literal('swin.layernorm'),
+    classLabel: z.enum(VISION_LABELS),
+    width: z.literal(7), height: z.literal(7),
+    values: z.array(z.number().finite().min(0).max(1)).length(49),
+  }).strict().optional(),
+}).strict().refine(result => !result.heatmap || result.heatmap.classLabel === result.predictions[0].label, 'El mapa debe explicar la clase principal.');
 export type VisionResult = z.infer<typeof VisionResultSchema>;
 
 const displayNames: Record<string, string> = {
@@ -38,7 +46,7 @@ export function visionLabelName(label: string) {
   return displayNames[label] ?? label.replaceAll('_', ' ').replace(/\s+/g, ' ').trim();
 }
 
-export function rankVisionLogits(logits: ArrayLike<number>, inferenceMs: number): VisionResult {
+export function rankVisionLogits(logits: ArrayLike<number>, inferenceMs: number, gradcam?: ArrayLike<number>): VisionResult {
   if (logits.length !== VISION_LABELS.length || Array.from(logits).some(value => !Number.isFinite(value))) {
     throw new Error('El modelo devolvió valores de clasificación inválidos.');
   }
@@ -47,8 +55,21 @@ export function rankVisionLogits(logits: ArrayLike<number>, inferenceMs: number)
   const sum = weights.reduce((total, value) => total + value, 0);
   const predictions = VISION_LABELS.map((label, index) => ({ label, score: weights[index] / sum }))
     .sort((first, second) => second.score - first.score).slice(0, 3);
+  let heatmap: VisionResult['heatmap'];
+  if (gradcam) {
+    if (gradcam.length !== 15 * 49 || Array.from(gradcam).some(value => !Number.isFinite(value) || value < 0)) {
+      throw new Error('El modelo devolvió un mapa Grad-CAM inválido.');
+    }
+    const classIndex = VISION_LABELS.indexOf(predictions[0].label);
+    const values = Array.from(gradcam).slice(classIndex * 49, (classIndex + 1) * 49);
+    const maximum = Math.max(...values);
+    heatmap = {
+      method: 'Grad-CAM', targetLayer: 'swin.layernorm', classLabel: predictions[0].label,
+      width: 7, height: 7, values: values.map(value => maximum > 0 ? value / maximum : 0),
+    };
+  }
   return VisionResultSchema.parse({
     source: VISION_SOURCE, revision: VISION_REVISION,
-    analyzedAt: Date.now(), inferenceMs, predictions,
+    analyzedAt: Date.now(), inferenceMs, predictions, heatmap,
   });
 }

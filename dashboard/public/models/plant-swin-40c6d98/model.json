@@ -1,4 +1,5 @@
 {
+  "file": "plant-gradcam-int8.onnx",
   "source": "gianlab/swin-tiny-patch4-window7-224-finetuned-plantdisease",
   "revision": "40c6d98b4c29bb08f61776895ee0488d039988b0",
   "license": "Apache-2.0",
@@ -40,9 +41,21 @@
   ],
   "resize": "224x224 bicubic; browser canvas high-quality approximation",
   "quantization": "dynamic uint8 MatMul/Gemm",
+  "gradcam": {
+    "targetLayer": "swin.layernorm",
+    "shape": [
+      1,
+      15,
+      7,
+      7
+    ],
+    "method": "ReLU(sum(feature * d(class_logit)/d(feature))); gradient W/49",
+    "note": "Analytic Grad-CAM at normalized final spatial features, numerically approximated by quantized ONNX."
+  },
   "exportCheck": {
     "zeroInputMaxLogitDifference": 0.12633946537971497,
     "zeroInputTopClassMatches": true,
+    "zeroInputMaxGradcamDifference": 0.001573679968714714,
     "note": "Export smoke check, not plant accuracy evaluation."
   }
 }

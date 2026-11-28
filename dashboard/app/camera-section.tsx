@@ -5,7 +5,8 @@ import { deletePhoto, readPhotos, savePhoto, savePhotoPrediction } from '../lib/
 import { createPhotoDatasetArchive, PHOTO_LABELS, type PhotoLabel, type PhotoRecord } from '../lib/photo-dataset';
 import type { Reading } from '../lib/protocol';
 import { LocalVisionClassifier } from '../lib/local-vision';
-import { visionLabelName, VISION_SOURCE } from '../lib/vision-result';
+import { visionLabelName, VISION_SOURCE, VISION_SCORE_THRESHOLD, type VisionResult } from '../lib/vision-result';
+import VisionHeatmap from './vision-heatmap';
 
 const labelNames: Record<PhotoLabel, string> = {
   sana: 'Se ve sana',
@@ -34,7 +35,7 @@ function localStorageError(error: unknown) {
   return error instanceof Error ? error.message : 'No se pudo completar la operación local.';
 }
 
-export default function CameraSection({ reading }: { reading: Reading | null }) {
+export default function CameraSection({ reading, onPrediction }: { reading: Reading | null; onPrediction: (result: VisionResult) => string }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const photoUrlRef = useRef('');
@@ -52,6 +53,7 @@ export default function CameraSection({ reading }: { reading: Reading | null }) 
   const [datasetReady, setDatasetReady] = useState(false);
   const [selectedLabel, setSelectedLabel] = useState<PhotoLabel>('sana');
   const [analyzingId, setAnalyzingId] = useState<string | null>(null);
+  const [analysisNotice, setAnalysisNotice] = useState('');
 
   useEffect(() => {
     mountedRef.current = true;
@@ -175,7 +177,7 @@ export default function CameraSection({ reading }: { reading: Reading | null }) 
       const url = URL.createObjectURL(new Blob([buffer], { type: 'application/zip' }));
       const link = document.createElement('a');
       link.href = url;
-      link.download = 'savia-dataset-etiquetado.zip';
+      link.download = 'fitolens-dataset-etiquetado.zip';
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (exportError) {
@@ -189,7 +191,7 @@ export default function CameraSection({ reading }: { reading: Reading | null }) 
     const url = URL.createObjectURL(photo.image);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `savia-${photo.label}-${new Date(photo.capturedAt).toISOString().slice(0, 10)}.jpg`;
+    link.download = `fitolens-${photo.label}-${new Date(photo.capturedAt).toISOString().slice(0, 10)}.jpg`;
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
@@ -207,11 +209,15 @@ export default function CameraSection({ reading }: { reading: Reading | null }) 
   async function analyzePhoto(photo: PhotoRecord) {
     setAnalyzingId(photo.id);
     setDatasetError('');
+    setAnalysisNotice('');
     try {
       classifierRef.current ??= new LocalVisionClassifier();
       const vision = await classifierRef.current.analyze(photo.image);
       await savePhotoPrediction(photo.id, vision);
-      if (mountedRef.current) setPhotos(current => current.map(item => item.id === photo.id ? { ...item, vision } : item));
+      if (mountedRef.current) {
+        setPhotos(current => current.map(item => item.id === photo.id ? { ...item, vision } : item));
+        setAnalysisNotice(onPrediction(vision));
+      }
     } catch (analysisError) {
       if (mountedRef.current) setDatasetError(localStorageError(analysisError));
     } finally {
@@ -253,7 +259,7 @@ export default function CameraSection({ reading }: { reading: Reading | null }) 
                   <button className="button lime" onClick={capturePhoto} disabled={!datasetReady || saving || photos.length >= 100}><Camera size={17}/>{saving ? 'Guardando…' : 'Capturar y guardar'}</button>
                   <button className="button secondary" onClick={stopCamera}><CameraOff size={16}/>Apagar</button>
                 </>}
-            {photoUrl && <a className="button secondary" href={photoUrl} download="savia-captura.jpg"><Download size={16}/>Descargar foto</a>}
+            {photoUrl && <a className="button secondary" href={photoUrl} download="fitolens-captura.jpg"><Download size={16}/>Descargar foto</a>}
           </div>
           {error && <p className="camera-error" role="alert">{error}</p>}
           {photoUrl
@@ -269,6 +275,7 @@ export default function CameraSection({ reading }: { reading: Reading | null }) 
           </button>
         </div>
         {datasetError && <p className="camera-error" role="alert">{datasetError}</p>}
+        {analysisNotice && <p className="camera-note vision-action" role="status">{analysisNotice}</p>}
         {analyzingId && <p className="camera-note" role="status">Analizando localmente. La primera vez se carga el modelo preentrenado; puede tardar hasta dos minutos. La foto no sale del navegador.</p>}
         {photos.length > 0
           ? <ul className="photo-list">{photos.map(photo => (
@@ -278,9 +285,10 @@ export default function CameraSection({ reading }: { reading: Reading | null }) 
                     ? `Lectura #${photo.reading.seq} · ${photo.reading.temperature?.toFixed(1) ?? '—'} °C · ${photo.reading.humidity?.toFixed(1) ?? '—'} % HR`
                     : 'Sin lectura ambiental asociada'}</small>
                   {photo.vision && <div className="vision-result">
-                    <strong>{photo.vision.predictions[0].score < 0.7 ? 'Resultado incierto' : !photo.vision.predictions[0].label.startsWith('Tomato') ? 'Clase ajena al tomate' : 'Sugerencia del modelo'}</strong>
+                    <strong>{photo.vision.predictions[0].score < VISION_SCORE_THRESHOLD ? 'Resultado incierto' : !photo.vision.predictions[0].label.startsWith('Tomato') ? 'Clase ajena al tomate' : 'Sugerencia del modelo'}</strong>
                     {photo.vision.predictions.map(prediction => <span key={prediction.label}>{visionLabelName(prediction.label)} · {(prediction.score * 100).toFixed(1)} %</span>)}
                     <small>Inferencia: {Math.round(photo.vision.inferenceMs)} ms · no cambia tu etiqueta manual</small>
+                    <VisionHeatmap photo={photo}/>
                   </div>}
                 </div>
                 <button className="button secondary analyze-photo" disabled={analyzingId !== null} onClick={() => analyzePhoto(photo)}>{analyzingId === photo.id ? 'Analizando…' : 'Analizar hoja'}</button>
@@ -290,6 +298,7 @@ export default function CameraSection({ reading }: { reading: Reading | null }) 
             ))}</ul>
           : <p className="camera-note">Aún no hay fotos. Cada captura requiere una etiqueta elegida por ti; no se envía al servidor.</p>}
         <small className="dataset-disclaimer">“Sana” y “síntomas visibles” son etiquetas visuales, no un diagnóstico. Revisa las fotos antes de usarlas para entrenar un modelo.</small>
+        <small className="dataset-disclaimer">Regla experimental Wokwi: una nueva clase de tomate no saludable con puntuación ≥70 % solicita encender durante 3 minutos, solo con telemetría reciente y simulation=true. Una clase saludable, incierta o ajena al tomate no envía órdenes. No se reintenta al recargar ni se controla hardware físico. Ventilar no constituye un tratamiento de la enfermedad.</small>
         <small className="dataset-disclaimer">Visión: <a href={`https://huggingface.co/${VISION_SOURCE}`} target="_blank" rel="noreferrer">Swin preentrenado · Apache-2.0</a>. Muestra tres puntuaciones relativas del modelo, no probabilidades verificadas de enfermedad. Usa una hoja de tomate centrada y con buena luz; no detecta automáticamente imágenes ajenas a sus clases. No está validado para este cultivo ni sustituye una evaluación experta.</small>
       </div>
     </section>

@@ -34,7 +34,7 @@ test('requires at least one labeled photo for export', async () => {
 });
 
 test('exports model inference separately from the human training label', async () => {
-  const vision = rankVisionLogits(VISION_LABELS.map((_, index) => index === 5 ? 10 : 0), 30);
+  const vision = rankVisionLogits(VISION_LABELS.map((_, index) => index === 5 ? 10 : 0), 30, new Float32Array(15 * 49).fill(1));
   const photo: PhotoRecord = {
     id: 'capture-inferred', label: 'sana', capturedAt: reading.ts,
     image: new Blob(['fixture'], { type: 'image/jpeg' }), reading, vision,
@@ -46,5 +46,6 @@ test('exports model inference separately from the human training label', async (
   assert.ok(manifest.includes(vision.source));
   assert.ok(manifest.includes(new Date(vision.analyzedAt).toISOString()));
   assert.ok(manifest.includes(`"${JSON.stringify(vision.predictions).replaceAll('"', '""')}"`));
+  assert.ok(manifest.includes(`"${JSON.stringify(vision.heatmap).replaceAll('"', '""')}"`));
   assert.equal(photo.label, 'sana');
 });

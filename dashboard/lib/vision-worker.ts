@@ -29,10 +29,11 @@ self.onmessage = async (event: MessageEvent<{ id: number; pixels: Float32Array; 
     const start = performance.now();
     const outputs = await model.run({ pixel_values: new ort.Tensor('float32', pixels, [1, 3, 224, 224]) });
     const logits = outputs.logits;
-    if (!logits || !(logits.data instanceof Float32Array)) {
+    const gradcam = outputs.gradcam;
+    if (!logits || !(logits.data instanceof Float32Array) || !gradcam || !(gradcam.data instanceof Float32Array)) {
       throw new Error('El modelo no devolvió el tensor de clasificación esperado.');
     }
-    self.postMessage({ id, ok: true, result: rankVisionLogits(logits.data, performance.now() - start) });
+    self.postMessage({ id, ok: true, result: rankVisionLogits(logits.data, performance.now() - start, gradcam.data) });
   } catch (error) {
     console.error('Inferencia local', error);
     self.postMessage({ id, ok: false, error: (error instanceof Error ? error.message : 'Falló la inferencia local.').slice(0, 500) });

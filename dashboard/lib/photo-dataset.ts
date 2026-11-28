@@ -37,7 +37,7 @@ export async function createPhotoDatasetArchive(photos: PhotoRecord[]) {
   }
 
   const rows = [
-    ['archivo', 'etiqueta', 'capturada_utc', 'sesion_sensor', 'secuencia_sensor', 'lectura_sensor_utc', 'temperatura_c', 'humedad_pct', 'modo', 'ventilador', 'alarma', 'mpu_disponible', 'aceleracion_m_s2_xyz', 'giroscopio_rad_s_xyz', 'prediccion_modelo', 'puntuacion_modelo', 'revision_modelo', 'fuente_modelo', 'analizada_utc', 'inferencia_ms', 'predicciones_top3_json'],
+    ['archivo', 'etiqueta', 'capturada_utc', 'sesion_sensor', 'secuencia_sensor', 'lectura_sensor_utc', 'temperatura_c', 'humedad_pct', 'modo', 'ventilador', 'alarma', 'mpu_disponible', 'aceleracion_m_s2_xyz', 'giroscopio_rad_s_xyz', 'prediccion_modelo', 'puntuacion_modelo', 'revision_modelo', 'fuente_modelo', 'analizada_utc', 'inferencia_ms', 'predicciones_top3_json', 'gradcam_json'],
     ...photos.map((photo, index) => {
       const filename = `${photo.label}/${new Date(photo.capturedAt).toISOString().replaceAll(':', '-').replaceAll('.', '-')}_${index + 1}.jpg`;
       const reading = photo.reading;
@@ -63,6 +63,7 @@ export async function createPhotoDatasetArchive(photos: PhotoRecord[]) {
         photo.vision ? new Date(photo.vision.analyzedAt).toISOString() : '',
         photo.vision?.inferenceMs,
         photo.vision ? JSON.stringify(photo.vision.predictions) : '',
+        photo.vision?.heatmap ? JSON.stringify(photo.vision.heatmap) : '',
       ].map(csvCell);
     }),
   ];

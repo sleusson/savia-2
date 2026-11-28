@@ -1,11 +1,13 @@
-# Savia IoT | Invernadero de tomates
+# FitoLens | Visión de plantas y ambiente
 
 Proyecto académico de **Inteligencia Artificial Aplicada a Internet de las Cosas**. Simulamos un ESP32 con sensor DHT22 para registrar la temperatura y la humedad relativa del **aire** en un invernadero de tomates. El ESP32 aplica una regla local de ventilación; un LED representa el actuador.
 
 **Equipo:** Natalia Hernández Piedrahita, Sidney Leonardo Leusson Angulo, José Fernando Luque Cajiao y Jarvin David Alvarado Garcés.  
 **Docente:** Jhorman Andrés Villanueva Vivas.
 
-[Simulación en Wokwi](https://wokwi.com/projects/477744536654042113) · [Tablero Savia IoT](https://sleusson.github.io/savia-2/) · [Implementación y evidencia](CHECKLIST_ENTREGA_PRACTICA_1.md)
+[Simulación en Wokwi](https://wokwi.com/projects/477744536654042113) · [Tablero FitoLens](https://sleusson.github.io/savia-2/) · [Implementación y evidencia](CHECKLIST_ENTREGA_PRACTICA_1.md)
+
+El dashboard se llama ahora **FitoLens** (antes Savia IoT) y muestra una ilustración de análisis de una planta. Se conservan la URL pública y los identificadores técnicos para no perder fotos, historial ni compatibilidad con las actividades anteriores.
 
 **Nueva actividad:** la [Práctica 2](practica2/README.md) desarrolla para el mismo invernadero un broker MQTT autenticado, almacenamiento en InfluxDB y CSV, y visualización con alertas en Grafana. La [prueba local](practica2/EVIDENCIA_LOCAL_2026-10-24.md) y la [prueba en AWS](practica2/EVIDENCIA_AWS_2026-10-24.md) están documentadas. La [copia de Wokwi de esta actividad](https://wokwi.com/projects/478779944323491841) envió siete lecturas a AWS durante una prueba temporal; la clave fue retirada del proyecto público y rotada al terminar.
 
@@ -43,7 +45,7 @@ La nueva base de la actividad está separada de las simulaciones anteriores para
 
 El entorno físico del nodo de sensores también incorpora un MCP de lectura en el propio ESP32. Consulta sus límites y configuración en [actividad4/README.md](actividad4/README.md). AWS debe desplegarse con una sesión vigente del perfil `savia-lab`; las credenciales de los dispositivos no se guardan en el repositorio. La evaluación con datos propios, el modelo de movimiento y la integración de modelos en placas siguen pendientes.
 
-El dashboard también puede guardar imágenes etiquetadas tomadas con la cámara del portátil, asociadas a la última lectura disponible. **Analizar hoja** ejecuta un Swin preentrenado localmente; una tarjeta separada detecta anomalías ambientales tras calibrar lecturas normales. Se conservan etiquetas y predicciones por separado y pueden exportarse como ZIP/CSV; no hay carga de imágenes ni inferencia automática. Consulta [modelos, licencia y límites](dashboard/README.md#inferencia-local). El recorrido en vivo de la simulación `v4-sensors` sigue pendiente de prueba, y el enlace Wokwi público continúa apuntando al proyecto DHT22 anterior.
+El dashboard también puede guardar imágenes etiquetadas tomadas con la cámara del portátil, asociadas a la última lectura disponible. **Analizar hoja** ejecuta un Swin preentrenado localmente y muestra Grad-CAM sobre la imagen; una tarjeta separada detecta anomalías ambientales tras calibrar lecturas normales. Una nueva clase de tomate no saludable con puntuación ≥70 % solicita ventilación por tres minutos, solo con conexión reciente y telemetría explícitamente simulada. Una clase saludable no cambia nada. Etiquetas, predicciones y mapas se conservan por separado y se exportan como ZIP/CSV; no hay carga de imágenes ni análisis automático. Consulta [modelos, licencia, ventilación y límites](dashboard/README.md#inferencia-local). El control se verificó con MQTT/clasificaciones simulados; el recorrido en vivo de `v4-sensors` sigue pendiente. El enlace Wokwi público continúa apuntando al DHT22 anterior y no habilita la automatización por visión sin `simulation=true`.
 
 ## Funcionamiento
 
