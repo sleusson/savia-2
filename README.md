@@ -56,6 +56,8 @@ El tablero muestra las lecturas del prototipo y permite consultar historial y co
 
 La evaluación visual general utiliza un prototipo CLIP preentrenado local para señalar aspecto saludable, posibles signos de enfermedad, deterioro visible o incertidumbre. Sus categorías son zero-shot y no constituyen un diagnóstico validado para cualquier planta. Se conserva separado el análisis Swin y su Grad-CAM. Consulta [modelo general y límites](dashboard/README.md#evaluación-visual-general-clip).
 
+El dashboard incluye [métricas y matriz de confusión con referencia manual](dashboard/README.md#métricas-con-referencia-visual-manual): exactitud, precisión/recall/F1 por clase, promedios, cobertura y tiempo de inferencia. Se calculan solo con fotos revisadas y analizadas, sin inventar valores ni sustituir la referencia por la predicción; el ZIP incluye el informe y las anotaciones. Es concordancia visual, no precisión agronómica validada.
+
 ## Evidencia y límites
 
 El **31 de octubre de 2026** se realizo un nuevo [despliegue de la Practica 1 en AWS](aws/EVIDENCIA_2026-10-31.md). El [servidor](http://35.171.251.107/) responde por HTTP y su conexion a PostgreSQL privado usa TLS. Una lectura sintetica enviada por HTTP coincidio en la API y CSV y persistio tras reiniciar la aplicacion. La recepcion MQTT/Wokwi de esta instalacion sigue pendiente porque el broker publico no respondio; el puente instalado reintenta automaticamente su conexion. La Practica 2 conserva su evidencia historica separada.

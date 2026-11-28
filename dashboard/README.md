@@ -17,7 +17,7 @@ La dirección local aparece en la terminal. Para compilar la publicación: `npm 
 
 Después de desplegar AWS, copia `dashboard/.env.example` a `dashboard/.env.local`, asigna la URL `QueryUrl` devuelta por `aws/deploy_v4.py` a `VITE_SAVIA_V4_API_URL` y vuelve a compilar. La API es pública: CORS solo limita el acceso desde navegadores, no desde otros clientes. Está destinada a telemetría simulada, no a datos sensibles.
 
-La comprobación de tipos, 48 pruebas y la compilación de producción cubren capturas condicionadas a planta, alertas ambientales y el prototipo de evaluación visual general. Las imágenes de `public/brand/` también forman parte de la fuente. El encabezado y el logo FitoLens usan ilustraciones SVG originales; la planta del encabezado no es una captura ni un resultado de inferencia.
+La comprobación de tipos, 51 pruebas y la compilación de producción cubren capturas condicionadas a planta, alertas ambientales, el prototipo de evaluación visual general y sus métricas con referencia manual. Las imágenes de `public/brand/` también forman parte de la fuente. El encabezado y el logo FitoLens usan ilustraciones SVG originales; la planta del encabezado no es una captura ni un resultado de inferencia.
 
 ## Alcance
 
@@ -64,6 +64,33 @@ La ejecución real de los encoders no sustituye una evaluación con fotografías
 Se verificó el navegador de producción con una cámara canvas y MQTT interceptado: una captura permitida por SSD produjo aspecto saludable (80,7 % relativo), conservó **Sin revisar** y generó también los 49 valores Grad-CAM de Swin. Ambos resultados persistieron tras recargar; el ZIP generado desde la interfaz conservó las columnas generales y especializadas, y no hubo desbordamiento a 390 px. No se activó la webcam real ni se enviaron órdenes al broker.
 
 Pruebas directas del Worker con imágenes públicas produjeron posibles signos de enfermedad para hojas con tizón, incertidumbre para un esqueleto de hoja seca y para una imagen vacía. Una hoja con clorosis también se clasificó como posible enfermedad: esto ilustra que **no identifica la causa ni separa siempre enfermedad y deterioro**. No se modificaron umbrales para esos ejemplos ni se guardaron como nuevas capturas. [Fuentes y límites de estas comprobaciones](public/models/plant-health-clip-6b7c523/README.md#verificación-en-navegador).
+
+### Métricas con referencia visual manual
+
+El panel **Métricas y matriz de confusión de CLIP** calcula concordancia con referencias manuales; no utiliza las propias predicciones como etiquetas ni transforma automáticamente las etiquetas anteriores del dataset.
+
+1. Abre **Revisar referencia de evaluación** en una foto y examina la imagen original, sin Grad-CAM.
+2. Selecciona aspecto saludable, posibles signos de enfermedad o deterioro visible, preferiblemente antes de analizar y sin copiar la predicción. Usa **Mixto o no concluyente** cuando no puedas distinguirlos; **Sin referencia** elimina la anotación.
+3. Analiza la foto con CLIP si aún no tiene resultado. El panel se actualiza al revisar, reanalizar o eliminar fotos; las referencias persisten en IndexedDB sin alterar la etiqueta humana, Swin o CLIP.
+4. Exporta el ZIP: `manifest.csv` añade `referencia_visual` y `referencia_visual_json`; `evaluacion-modelo.json` contiene matriz, métricas, exclusiones, soporte, método, revisión del modelo y fecha de exportación.
+
+La matriz tiene **tres filas de referencia y cuatro columnas de predicción**, incluida **incierto**. Solo se evalúan fotos con referencia concluyente y resultado CLIP válido. Se informa cuántas se excluyen por ausencia de referencia, referencia mixta/no concluyente o falta de análisis. Los resultados antiguos sin referencias permanecen compatibles, pero no generan métricas inventadas.
+
+| Métrica | Cálculo |
+|---|---|
+| Exactitud total | Aciertos / fotos evaluadas; las abstenciones no son aciertos. |
+| Precisión por clase | TP / (TP + FP). |
+| Recall por clase | TP / (TP + FN); abstenerse cuenta como FN de la referencia. |
+| F1 por clase | 2TP / (2TP + FP + FN). |
+| Recall macro y F1 macro | Media entre clases con soporte mayor que cero; se muestra cuántas de las tres están representadas. |
+| F1 ponderado | Media de F1 ponderada por soporte. |
+| Cobertura sin abstención | Predicciones no inciertas / fotos evaluadas, no sobre las fotos excluidas. |
+| Exactitud sin abstenciones | Aciertos / predicciones no inciertas; debe leerse junto a la cobertura. |
+| Inferencia media | Media de duración CLIP para fotos evaluadas, sin descarga ni preprocesamiento. |
+
+Un denominador cero se representa como **No disponible** y como `null` en JSON. Las referencias son observaciones visuales humanas, **no diagnósticos expertos ni un conjunto de prueba independiente**. Fotos repetidas, muestras pequeñas, clases ausentes, etiquetas copiadas y exclusión de casos ambiguos pueden sesgar el informe. No se atribuye precisión agronómica o generalización a cualquier especie. Las métricas no cambian la política de captura ni activan ventilación.
+
+Se verificaron aritmética y exportación con casos controlados. En navegador se comprobaron dataset vacío, matriz con conteos conocidos, edición/borrado de referencia, exclusión de casos mixtos, persistencia tras recargar y ZIP con informe y referencias, preservando etiquetas/predicciones. La vista de 390 px mantuvo las tablas desplazables sin desbordar la página. Los registros sintéticos se eliminaron; no se activó la webcam ni se enviaron órdenes al broker. **Los valores de esas pruebas no son métricas del cultivo.**
 
 ### Clasificación especializada Swin
 

@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { Camera, CameraOff, Download, ShieldCheck, Trash2 } from 'lucide-react';
-import { deletePhoto, readPhotos, savePhoto, savePhotoPrediction, savePhotoLabel, savePhotoHealth } from '../lib/browser-records';
+import { deletePhoto, readPhotos, savePhoto, savePhotoPrediction, savePhotoLabel, savePhotoHealth, savePhotoHealthReference } from '../lib/browser-records';
 import { createPhotoDatasetArchive, PHOTO_LABELS, type PhotoLabel, type PhotoRecord } from '../lib/photo-dataset';
 import type { Reading } from '../lib/protocol';
 import { LocalVisionClassifier } from '../lib/local-vision';
@@ -11,6 +11,8 @@ import { AutomaticCaptureGate, MOTION_THRESHOLD, visualMotionScore } from '../li
 import { isRecentTemperatureReading, isRecentHumidityReading, type TemperatureAlert, type HumidityAlert } from '../lib/temperature-alert';
 import { requireDetectedPlant, type PlantDetection } from '../lib/plant-detection';
 import { healthNames, type PlantHealth } from '../lib/plant-health';
+import { HealthReferenceSchema } from '../lib/plant-health-evaluation';
+import PlantHealthMetrics, { HealthReferenceReview } from './plant-health-metrics';
 
 const labelNames: Record<PhotoLabel, string> = {
   sana: 'Se ve sana',
@@ -61,6 +63,8 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert,
   const [datasetError, setDatasetError] = useState('');
   const [photos, setPhotos] = useState<PhotoRecord[]>([]);
   const [datasetReady, setDatasetReady] = useState(false);
+  const [metricsReady, setMetricsReady] = useState(false);
+  const [reviewingReferenceId, setReviewingReferenceId] = useState<string | null>(null);
   const [selectedLabel, setSelectedLabel] = useState<PhotoLabel>('sana');
   const [analyzingId, setAnalyzingId] = useState<string | null>(null);
   const [analysisNotice, setAnalysisNotice] = useState('');
@@ -85,7 +89,7 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert,
   useEffect(() => {
     let active = true;
     readPhotos()
-      .then(items => { if (active) { setPhotos(items); setDatasetReady(true); } })
+      .then(items => { if (active) { setPhotos(items); setDatasetReady(true); setMetricsReady(true); } })
       .catch(loadError => { if (active) { setDatasetError(localStorageError(loadError)); setDatasetReady(true); } });
     return () => { active = false; };
   }, []);
@@ -228,6 +232,25 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert,
       setDatasetError(localStorageError(exportError));
     } finally {
       setExporting(false);
+    }
+  }
+
+  async function reviewHealthReference(photo: PhotoRecord, value: string) {
+    if (operationRef.current) { setDatasetError('Espera a que termine la operación de cámara actual.'); return; }
+    operationRef.current = true;
+    setReviewingReferenceId(photo.id);
+    setDatasetError('');
+    try {
+      const healthReference = value === '' ? undefined : HealthReferenceSchema.parse({
+        label: value, reviewedAt: Date.now(), method: 'revision-visual-manual',
+      });
+      await savePhotoHealthReference(photo.id, healthReference);
+      if (mountedRef.current) setPhotos(current => current.map(item => item.id === photo.id ? { ...item, healthReference } : item));
+    } catch (reviewError) {
+      if (mountedRef.current) setDatasetError(localStorageError(reviewError));
+    } finally {
+      operationRef.current = false;
+      if (mountedRef.current) setReviewingReferenceId(null);
     }
   }
 
@@ -451,7 +474,7 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert,
       <div className="photo-dataset">
         <div className="photo-dataset-heading">
           <div><h3>Dataset local</h3><p>{photos.length} de 100 fotos guardadas en este navegador.</p></div>
-          <button className="button secondary" onClick={exportDataset} disabled={!photos.length || exporting}>
+          <button className="button secondary" onClick={exportDataset} disabled={!photos.length || exporting || reviewingReferenceId !== null}>
             <Download size={16}/>{exporting ? 'Preparando…' : 'Exportar fotos y CSV'}
           </button>
         </div>
@@ -471,6 +494,9 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert,
                       {PHOTO_LABELS.map(label => <option key={label} value={label}>{labelNames[label]}</option>)}
                     </select>
                   </label>
+                  <HealthReferenceReview photo={photo}
+                    disabled={automatic || observing || saving || analyzingId !== null || reviewingReferenceId !== null}
+                    onReview={value => { void reviewHealthReference(photo, value); }}/>
                   <small>{photo.reading
                     ? `Lectura #${photo.reading.seq} · ${photo.reading.temperature?.toFixed(1) ?? '—'} °C · ${photo.reading.humidity?.toFixed(1) ?? '—'} % HR`
                     : 'Sin lectura ambiental asociada'}</small>
@@ -490,12 +516,13 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert,
                     <VisionHeatmap photo={photo}/>
                   </div>}
                 </div>
-                <button className="button secondary analyze-photo" disabled={automatic || observing || saving || analyzingId !== null} onClick={() => analyzePhoto(photo)}>{analyzingId === photo.id ? 'Analizando…' : 'Analizar hoja'}</button>
+                <button className="button secondary analyze-photo" disabled={automatic || observing || saving || analyzingId !== null || reviewingReferenceId !== null} onClick={() => analyzePhoto(photo)}>{analyzingId === photo.id ? 'Analizando…' : 'Analizar hoja'}</button>
                 <button className="icon-button" aria-label={`Descargar foto ${labelNames[photo.label]}`} onClick={() => downloadPhoto(photo)}><Download size={15}/></button>
-                <button className="icon-button" disabled={analyzingId === photo.id} aria-label={`Eliminar foto ${labelNames[photo.label]}`} onClick={() => removePhoto(photo)}><Trash2 size={15}/></button>
+                <button className="icon-button" disabled={analyzingId === photo.id || reviewingReferenceId === photo.id} aria-label={`Eliminar foto ${labelNames[photo.label]}`} onClick={() => removePhoto(photo)}><Trash2 size={15}/></button>
               </li>
             ))}</ul>
           : <p className="camera-note">Aún no hay fotos. Las automáticas quedan «Sin revisar»; puedes etiquetarlas después. No se envían al servidor.</p>}
+        {metricsReady && <PlantHealthMetrics photos={photos}/>}
         <small className="dataset-disclaimer">“Sana” y “síntomas visibles” son etiquetas visuales, no un diagnóstico. Revisa las fotos antes de usarlas para entrenar un modelo.</small>
         <small className="dataset-disclaimer">Regla experimental Wokwi: solo una clase Swin de tomate no saludable con puntuación ≥70 % puede solicitar encender durante 3 minutos, con telemetría reciente y simulation=true. CLIP no amplía el control a otras especies: si su evaluación es saludable o incierta, no se solicita ventilación por visión. No se reintenta al recargar ni se controla hardware físico. Ventilar no constituye un tratamiento de la enfermedad.</small>
         <small className="dataset-disclaimer">Evaluación general: CLIP compara la imagen con descripciones de aspecto saludable, posibles enfermedades y deterioro. No está entrenado ni validado como diagnóstico universal de plantas. Se necesita evaluación con imágenes etiquetadas antes de atribuirle precisión.</small>

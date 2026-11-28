@@ -10,7 +10,10 @@ de AWS, el dashboard y la simulación existentes se describen en
 **La actividad aún no está terminada ni demostrada.** El dashboard incorpora
 visión preentrenada local y un detector ambiental calibrable, pero no se dispone
 de un dataset verificado del cultivo ni modelo de movimiento; tampoco
-hay una matriz de confusión o métricas de precisión propias. El software no presenta umbrales
+hay métricas agronómicas validadas del cultivo. El dashboard permite calcular una
+matriz de confusión y métricas de concordancia con referencias visuales manuales,
+pero estas no son diagnósticos expertos ni un conjunto de prueba independiente.
+El software no presenta umbrales
 de control como predicciones de IA. El firmware de la cámara está preparado
 para capturar JPEG, pero todavía no ejecuta inferencia ni publica resultados. El MCP en el
 ESP32 entrega mediciones locales, no resultados del nodo de visión.
@@ -140,6 +143,13 @@ producción; el recorrido de órdenes/ACK se probó con MQTT y clasificaciones
 sintéticos, no con una nueva sesión en vivo de Wokwi. Ventilar no es un tratamiento
 probado de enfermedad y esta configuración no debe controlar hardware físico.
 Consulta [fuente, licencia, reproducción y límites](../dashboard/README.md#inferencia-local).
+El panel de [métricas con referencia manual](../dashboard/README.md#métricas-con-referencia-visual-manual)
+añade revisión de la foto original, exactitud, precisión, recall, F1, soporte,
+cobertura y matriz con una columna de abstención. No copia las predicciones como
+referencias ni interpreta «Con síntomas visibles» como enfermedad confirmada.
+Las fotos sin referencia/análisis y los casos mixtos se excluyen explícitamente;
+sin denominadores válidos muestra «No disponible». El ZIP conserva referencias
+y un informe JSON. No son métricas verificadas de un cultivo real.
 La evaluación con datos propios, el modelo de movimiento y la integración
 Edge en placas siguen pendientes. La webcam no demuestra operación de ESP32-CAM.
 

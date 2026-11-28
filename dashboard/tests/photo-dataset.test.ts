@@ -109,11 +109,19 @@ test('exports the general visual assessment independently from Swin and the huma
     id: 'general-health', label: 'sana', capturedAt: reading.ts,
     image: new Blob(['fixture'], { type: 'image/jpeg' }), reading, health,
     vision: rankVisionLogits(VISION_LABELS.map((_, index) => index === 14 ? 10 : 0), 20),
+    healthReference: { label: 'posible-enfermedad', reviewedAt: reading.ts, method: 'revision-visual-manual' },
   };
-  const manifest = strFromU8(unzipSync(await createPhotoDatasetArchive([photo]))['manifest.csv']);
+  const files = unzipSync(await createPhotoDatasetArchive([photo]));
+  const manifest = strFromU8(files['manifest.csv']);
   assert.match(manifest, /estado_visual_general,evaluacion_visual_json/);
   assert.match(manifest, /"deterioro-visible"/);
   assert.ok(manifest.includes(`"${JSON.stringify(health).replaceAll('"', '""')}"`));
   assert.match(manifest, /"Tomato_healthy"/);
+  assert.match(manifest, /referencia_visual,referencia_visual_json/);
+  assert.ok(manifest.includes(`"${JSON.stringify(photo.healthReference).replaceAll('"', '""')}"`));
+  const report = JSON.parse(strFromU8(files['evaluacion-modelo.json']));
+  assert.equal(report.sampleCount, 1);
+  assert.equal(report.accuracy, 0);
+  assert.equal(report.confusion['posible-enfermedad']['deterioro-visible'], 1);
   assert.equal(photo.label, 'sana');
 });

@@ -113,6 +113,7 @@ flowchart LR
         CHeatmap["VisionHeatmap"]
         CEnvironment["EnvironmentInference"]
         CCloud["CloudTelemetry"]
+        CMetrics["PlantHealthMetrics y HealthReferenceReview"]
     end
     subgraph CLogic["Logica de aplicacion"]
         CAlerts["TemperatureAlertMonitor y HumidityAlertMonitor"]
@@ -120,6 +121,7 @@ flowchart LR
         CClassifier["LocalVisionClassifier"]
         CVentilation["visionVentilationDecision"]
         CEnvModel["Modelo estadistico ambiental"]
+        CEvaluation["plant-health-evaluation"]
     end
     subgraph CData["Acceso y exportacion de datos"]
         CRecords["browser-records"]
@@ -150,6 +152,10 @@ flowchart LR
     CCamera -->|"Guardar foto y prediccion"| CRecords
     CCamera -->|"Exportar ZIP y CSV"| CDataset
     CCamera -->|"Imagen y mapa"| CHeatmap
+    CCamera -->|"Revision manual y metricas"| CMetrics
+    CMetrics -->|"Calcular concordancia"| CEvaluation
+    CDataset -->|"Crear informe de evaluacion"| CEvaluation
+    CEvaluation -->|"Validar referencia manual"| CRecords
     CEnvironment -->|"Calibrar y evaluar"| CEnvModel
     CProtocol -.->|"Validacion de registros"| CRecords
 ```
@@ -160,6 +166,7 @@ flowchart LR
 |---|---|---|---|
 | [dashboard.tsx](../../../../../dashboard/app/dashboard.tsx) | Presentación/orquestación | Componente React | Conexión MQTT, telemetría, estado, alertas, historial y órdenes con ACK. |
 | [camera-section.tsx](../../../../../dashboard/app/camera-section.tsx) | Presentación/orquestación | Componente React | Permiso de cámara, captura manual/automática, análisis, revisión y exportación. |
+| [plant-health-metrics.tsx](../../../../../dashboard/app/plant-health-metrics.tsx) | Presentación | Componentes React | Mostrar foto original para referencia manual, métricas y matriz de confusión. |
 | [vision-heatmap.tsx](../../../../../dashboard/app/vision-heatmap.tsx) | Presentación | Componente React | Superponer Grad-CAM a la fotografía. |
 | [motion-telemetry.tsx](../../../../../dashboard/app/motion-telemetry.tsx) | Presentación | Componente React | Mostrar aceleración y velocidad angular del MPU6050. |
 | [environment-inference.tsx](../../../../../dashboard/app/environment-inference.tsx) | Presentación | Componente React | Calibrar y consultar la referencia ambiental local. |
@@ -173,6 +180,7 @@ flowchart LR
 | [plant-detection.ts](../../../../../dashboard/lib/plant-detection.ts) | Validación | Esquema y selector | Seleccionar plantas en maceta y rechazar capturas sin planta. |
 | [vision-result.ts](../../../../../dashboard/lib/vision-result.ts) | Validación | Esquema y transformación | Clases soportadas, top 3, puntuaciones y mapa Grad-CAM. |
 | [plant-health.ts](../../../../../dashboard/lib/plant-health.ts) | Inferencia/validación | Evaluación zero-shot | Comparar vectores de imagen/texto de CLIP, abstenerse y validar el resultado general. |
+| [plant-health-evaluation.ts](../../../../../dashboard/lib/plant-health-evaluation.ts) | Lógica/validación | Evaluador | Validar referencias y calcular matriz, métricas, exclusiones y soporte sin inventar etiquetas. |
 | [protocol.ts](../../../../../dashboard/lib/protocol.ts) | Infraestructura | Contrato de mensajes | Esquemas, frescura, secuencias, timestamps y órdenes. |
 | [browser-records.ts](../../../../../dashboard/lib/browser-records.ts) | Datos | Acceso IndexedDB | Guardar/consultar registros y actualizar etiquetas y predicciones. |
 | [photo-dataset.ts](../../../../../dashboard/lib/photo-dataset.ts) | Datos | Exportador | ZIP de JPEG originales y CSV con procedencia. |
@@ -310,6 +318,16 @@ Grad-CAM = ReLU(sum_k(A_k * W_k / 49))
 ```
 
 Se normaliza por su máximo y se interpola sobre la imagen. Un mapa sin contribuciones se marca como no informativo. **El mapa explica la clasificación; no delimita lesiones ni demuestra enfermedad o deterioro foliar.**
+
+#### Métricas y matriz de confusión con referencia manual
+
+Cada foto puede recibir una referencia visual independiente de CLIP y de la etiqueta anterior del dataset: aspecto saludable, posibles signos de enfermedad o deterioro visible. El control **Revisar referencia de evaluación** muestra el JPEG original sin mapa; se recomienda anotar antes del análisis y sin copiar su salida. Los casos mixtos/no concluyentes y las fotos sin referencia se excluyen, al igual que las fotos con referencia pero sin CLIP.
+
+La matriz compara tres filas de referencia con cuatro columnas de predicción, incluida incertidumbre. Calcula exactitud total, precisión/recall/F1 por clase y soporte, recall/F1 macro sobre clases representadas, F1 ponderado, cobertura, exactitud sin abstenciones y duración media CLIP. Una abstención cuenta como fallo y falso negativo de la clase de referencia; la cobertura se calcula sobre las fotos evaluadas. Sin denominador válido muestra **No disponible**, no cero ficticio.
+
+Las referencias persisten con método y fecha sin reemplazar etiquetas o predicciones. El ZIP añade `referencia_visual`, `referencia_visual_json` y `evaluacion-modelo.json`, con conteos, métricas, revisión del modelo y fecha de exportación. [Fórmulas y procedimiento](../../../../../dashboard/README.md#métricas-con-referencia-visual-manual).
+
+Son métricas de concordancia con una **revisión visual manual**, no precisión agronómica medida con diagnóstico experto. Muestras pequeñas, clases ausentes, fotos repetidas, copiar predicciones o excluir imágenes ambiguas introducen sesgo. Este panel no entrena el modelo ni modifica la ventilación.
 
 ### 6. Ventilación experimental después del análisis
 
@@ -547,11 +565,12 @@ Para validar el nuevo alcance será necesario reunir datos representativos, defi
 
 ## Evidencia y estado de verificación
 
-- La base funcional pasó **43 pruebas**; la ampliación CLIP pasó **48 pruebas**, comprobación TypeScript y compilación de producción.
+- La base funcional pasó **43 pruebas**; la ampliación CLIP pasó **48 pruebas** y la evaluación con referencia manual **51 pruebas**, comprobación TypeScript y compilación de producción.
 - Se probó el navegador con cámara canvas y MQTT interceptado: alertas visibles sin planta y cero fotos; detección positiva real de una planta de ejemplo; una foto para dos alertas; captura posterior por humedad; rechazo manual sin planta y aceptación manual con planta.
 - Se observaron resultados Swin con **49 valores Grad-CAM**, conservación de IDs de alerta y ausencia de desbordamiento a **390 px**.
 - El prototipo CLIP se ejecutó realmente en producción: aspecto saludable para una planta de ejemplo y posibles signos de enfermedad para hojas con tizón; un esqueleto de hoja seca y una imagen vacía dieron incertidumbre. Una hoja con clorosis también dio posible enfermedad, sin determinar su causa. Son ejemplos funcionales, no métricas ni diagnósticos validados; [fuentes y límites](../../../../../dashboard/public/models/plant-health-clip-6b7c523/README.md#verificación-en-navegador).
 - La evaluación general conservó la etiqueta humana, persistió tras recargar y se incluyó en el ZIP generado desde la interfaz junto al resultado Swin y su mapa. La vista de 390 px no desbordó.
+- Con registros sintéticos se verificaron la matriz y las métricas exactas, edición/eliminación y exclusión de referencias, persistencia, informe JSON y tablas desplazables a 390 px. Esos conteos de prueba no son métricas del cultivo; las referencias/predicciones reales del usuario no se cambiaron.
 - Los modelos se ejecutaron realmente en esas pruebas, pero la cámara y la telemetría eran fixtures. No se activó la webcam real del usuario ni se enviaron órdenes al broker durante la verificación.
 - La documentación registra compilaciones anteriores del nodo virtual y de perfiles físicos. **Compilar no demuestra funcionamiento eléctrico ni comunicación en una placa real.**
 - Sigue pendiente la demostración completa en vivo de **Wokwi v4 → tablero → detección/análisis → orden → ACK** y la evaluación de precisión con un dataset propio.
