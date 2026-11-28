@@ -2,7 +2,7 @@
 
 **FitoLens: arquitectura, lógica de la aplicación y montaje de dispositivos en Wokwi.** Este documento describe el código implementado del tablero y del nodo de sensores, separando la simulación actual de las integraciones opcionales y los desarrollos pendientes.
 
-Fecha de elaboración y última actualización: 27 de noviembre de 2026. Implementación documentada: [versión 6f248d0](https://github.com/sleusson/savia-2/commit/6f248d0f4f2e7407034096905a5fc57efd643414), publicada en [FitoLens](https://sleusson.github.io/savia-2/).
+Fecha de elaboración y última actualización: 27 de noviembre de 2026. Base de referencia: [versión 6f248d0](https://github.com/sleusson/savia-2/commit/6f248d0f4f2e7407034096905a5fc57efd643414), ampliada con recorte de planta para Swin/Grad-CAM en [FitoLens](https://sleusson.github.io/savia-2/).
 
 Esta revisión incorpora:
 
@@ -58,8 +58,8 @@ flowchart TD
     APages -->|"Descarga ONNX y WASM"| AVision
     ACamera -->|"Fotogramas con permiso"| ARules
     AUi -->|"Lecturas y acciones del usuario"| ARules
-    ARules -->|"Deteccion y clasificacion"| AVision
-    AVision -->|"Resultados y Grad-CAM"| ARules
+    ARules -->|"Deteccion, CLIP y Swin recortado"| AVision
+    AVision -->|"Resultados y Grad-CAM del recorte"| ARules
     ARules -->|"Capturas y resultados"| ALocalDb
     AUi -->|"Lecturas y eventos"| ALocalDb
     ALocalDb -->|"Historial local"| AUi
@@ -182,6 +182,7 @@ flowchart LR
     CCamera -->|"Control de disparadores"| CGate
     CCamera -->|"Detectar y analizar"| CClassifier
     CClassifier -->|"Solicitudes de inferencia"| CWorker
+    CClassifier -->|"Seleccionar y validar recorte"| CDetector
     CWorker -->|"Seleccionar plantas"| CDetector
     CWorker -->|"Clasificar y normalizar mapa"| CResult
     CWorker -->|"Evaluar aspecto general"| CHealth
@@ -189,7 +190,7 @@ flowchart LR
     CCamera -->|"Exigir planta antes de guardar"| CDetector
     CCamera -->|"Guardar foto y prediccion"| CRecords
     CCamera -->|"Exportar ZIP y CSV"| CDataset
-    CCamera -->|"Imagen y mapa"| CHeatmap
+    CCamera -->|"Recorte y mapa"| CHeatmap
     CCamera -->|"Revision manual y metricas"| CMetrics
     CMetrics -->|"Calcular concordancia"| CEvaluation
     CDataset -->|"Crear informe de evaluacion"| CEvaluation
@@ -205,7 +206,7 @@ flowchart LR
 | [dashboard.tsx](../../../../../dashboard/app/dashboard.tsx) | Presentación/orquestación | Componente React | Conexión MQTT, telemetría, estado, alertas, historial y órdenes con ACK. |
 | [camera-section.tsx](../../../../../dashboard/app/camera-section.tsx) | Presentación/orquestación | Componente React | Permiso de cámara, captura manual/automática, análisis, revisión y exportación. |
 | [plant-health-metrics.tsx](../../../../../dashboard/app/plant-health-metrics.tsx) | Presentación | Componentes React | Mostrar foto original para referencia manual, métricas y matriz de confusión. |
-| [vision-heatmap.tsx](../../../../../dashboard/app/vision-heatmap.tsx) | Presentación | Componente React | Superponer Grad-CAM a la fotografía. |
+| [vision-heatmap.tsx](../../../../../dashboard/app/vision-heatmap.tsx) | Presentación | Componente React | Superponer Grad-CAM solo al recorte de planta analizado. |
 | [motion-telemetry.tsx](../../../../../dashboard/app/motion-telemetry.tsx) | Presentación | Componente React | Mostrar aceleración y velocidad angular del MPU6050. |
 | [environment-inference.tsx](../../../../../dashboard/app/environment-inference.tsx) | Presentación | Componente React | Calibrar y consultar la referencia ambiental local. |
 | [cloud-telemetry.tsx](../../../../../dashboard/app/cloud-telemetry.tsx) | Presentación | Componente React | Consultar las últimas lecturas de AWS, si existe configuración. |
@@ -338,12 +339,15 @@ La aplicación ejecuta Swin de `gianlab/swin-tiny-patch4-window7-224-finetuned-p
 
 Proceso implementado:
 
-1. Convertir la imagen a RGB `224×224`.
-2. Aplicar normalización ImageNet y disposición CHW.
-3. Ejecutar el modelo ONNX con WASM en un Web Worker.
-4. Convertir los logits a puntuaciones relativas y mostrar las tres clases principales.
-5. Seleccionar Grad-CAM para la clase principal y superponerlo a la foto.
-6. Guardar predicción y mapa sin modificar la etiqueta humana.
+1. Recuperar la detección guardada; si falta, ejecutar SSD-MobileNet sobre el JPEG original. Sin planta detectada, mostrar el error y no ejecutar Swin ni generar Grad-CAM.
+2. Seleccionar la planta en maceta de mayor puntuación y recortar su caja sin margen añadido. Convertir solo ese recorte a RGB `224×224`.
+3. Aplicar normalización ImageNet y disposición CHW.
+4. Ejecutar el modelo ONNX con WASM en un Web Worker.
+5. Convertir los logits a puntuaciones relativas y mostrar las tres clases principales.
+6. Seleccionar Grad-CAM para la clase principal y superponerlo al mismo recorte, conservando su relación de aspecto en pantalla.
+7. Guardar predicción, mapa y procedencia del recorte sin modificar JPEG original, referencia manual ni etiqueta humana.
+
+La caja puede incluir maceta y fondo; no es segmentación por píxel ni recorte automático de una hoja. Los mapas históricos sin metadatos de recorte se ocultan y requieren reanálisis. Nunca se usa la imagen completa como alternativa si no se detecta una planta. CLIP conserva su preprocesamiento central independiente; sus resultados y métricas no se alteran por este ajuste.
 
 El modelo tiene **15 clases: 10 de tomate, 3 de papa y 2 de pimiento**. Incluye hojas saludables y ciertas enfermedades/plagas. Para tomate cubre mancha bacteriana, tizón temprano y tardío, moho, Septoria, ácaros, mancha objetivo y dos clases de virus, además de saludable.
 
@@ -355,7 +359,7 @@ Grad-CAM es una cuadrícula **7×7**, de **49 valores**, calculada para `swin.la
 Grad-CAM = ReLU(sum_k(A_k * W_k / 49))
 ```
 
-Se normaliza por su máximo y se interpola sobre la imagen. Un mapa sin contribuciones se marca como no informativo. **El mapa explica la clasificación; no delimita lesiones ni demuestra enfermedad o deterioro foliar.**
+Se normaliza por su máximo y se interpola solo sobre el recorte de planta. Un mapa sin contribuciones se marca como no informativo. **El mapa explica la clasificación; no delimita lesiones ni demuestra enfermedad o deterioro foliar.**
 
 #### Métricas y matriz de confusión con referencia manual
 
@@ -416,10 +420,11 @@ Cada foto conserva el JPEG, fecha, etiqueta y snapshot de sensores. Puede añadi
 - Puntuación de movimiento visual y detección de planta.
 - IDs de los episodios de temperatura/humedad.
 - Predicciones, fuente/revisión del modelo, duración y Grad-CAM.
+- Caja normalizada de planta, detector/revisión/puntuación, coordenadas y dimensiones del recorte en píxeles y tamaño del JPEG original en `vision.crop`.
 
 La revisión de etiqueta y el guardado de predicciones preservan el resto del registro mediante actualización transaccional.
 
-El ZIP mantiene los originales por etiqueta y un `manifest.csv`. Las columnas de procedencia incluyen `disparador`, `movimiento_visual`, `deteccion_planta_json`, `evento_temperatura`, `evento_humedad` y `gradcam_json`.
+El ZIP mantiene los originales por etiqueta y un `manifest.csv`. Las columnas de procedencia incluyen `disparador`, `movimiento_visual`, `deteccion_planta_json`, `evento_temperatura`, `evento_humedad`, `gradcam_json` y `recorte_planta_json`.
 
 Las fotografías históricas no se borran al cambiar la política. Una foto automática antigua sin planta puede analizarse de nuevo, pero no solicita ventilación. Las nuevas capturas sin planta están bloqueadas.
 
@@ -615,6 +620,7 @@ Para validar el nuevo alcance será necesario reunir datos representativos, defi
 
 - La implementación de referencia se publicó con [el despliegue Pages 46097464771](https://github.com/sleusson/savia-2/actions/runs/46097464771), completado correctamente para el commit `6f248d0f4f2e7407034096905a5fc57efd643414`. El HTML público y los hashes SHA-256 de [JavaScript](../../../../../assets/index-J4QYA9LG.js) y [CSS](../../../../../assets/index-DLGRPPU4.css) coincidieron con la compilación verificada.
 - La base funcional pasó **43 pruebas**; la ampliación CLIP pasó **48 pruebas** y la evaluación con referencia manual **51 pruebas**, comprobación TypeScript y compilación de producción.
+- El recorte amplió la suite a **53 pruebas**. En navegador con inferencia real, un JPEG de 640×426 produjo un recorte y mapa de 236×266; los píxeles normalizados enviados a Swin coincidieron con un recorte independiente (diferencia máxima `1.19e-7`). Se verificaron persistencia, rechazo sin planta y ocultación de mapas históricos sin recorte, sin webcam real ni órdenes al broker.
 - Se probó el navegador con cámara canvas y MQTT interceptado: alertas visibles sin planta y cero fotos; detección positiva real de una planta de ejemplo; una foto para dos alertas; captura posterior por humedad; rechazo manual sin planta y aceptación manual con planta.
 - Se observaron resultados Swin con **49 valores Grad-CAM**, conservación de IDs de alerta y ausencia de desbordamiento a **390 px**.
 - El prototipo CLIP se ejecutó realmente en producción: aspecto saludable para una planta de ejemplo y posibles signos de enfermedad para hojas con tizón; un esqueleto de hoja seca y una imagen vacía dieron incertidumbre. Una hoja con clorosis también dio posible enfermedad, sin determinar su causa. Son ejemplos funcionales, no métricas ni diagnósticos validados; [fuentes y límites](../../../../../dashboard/public/models/plant-health-clip-6b7c523/README.md#verificación-en-navegador).

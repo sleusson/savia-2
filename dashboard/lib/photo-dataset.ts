@@ -18,6 +18,7 @@ export type PhotoRecord = {
   vision?: VisionResult;
   health?: PlantHealth;
   healthReference?: HealthReference;
+  plantDetection?: PlantDetection;
   capture?: { trigger: CaptureTrigger; motionScore: number; detector: PlantDetection; temperatureEventId?: string; humidityEventId?: string };
 };
 
@@ -44,7 +45,7 @@ export async function createPhotoDatasetArchive(photos: PhotoRecord[]) {
   }
 
   const rows = [
-    ['archivo', 'etiqueta', 'capturada_utc', 'sesion_sensor', 'secuencia_sensor', 'lectura_sensor_utc', 'temperatura_c', 'humedad_pct', 'modo', 'ventilador', 'alarma', 'mpu_disponible', 'aceleracion_m_s2_xyz', 'giroscopio_rad_s_xyz', 'prediccion_modelo', 'puntuacion_modelo', 'revision_modelo', 'fuente_modelo', 'analizada_utc', 'inferencia_ms', 'predicciones_top3_json', 'gradcam_json', 'disparador', 'movimiento_visual', 'deteccion_planta_json', 'evento_temperatura', 'evento_humedad', 'estado_visual_general', 'evaluacion_visual_json', 'referencia_visual', 'referencia_visual_json'],
+    ['archivo', 'etiqueta', 'capturada_utc', 'sesion_sensor', 'secuencia_sensor', 'lectura_sensor_utc', 'temperatura_c', 'humedad_pct', 'modo', 'ventilador', 'alarma', 'mpu_disponible', 'aceleracion_m_s2_xyz', 'giroscopio_rad_s_xyz', 'prediccion_modelo', 'puntuacion_modelo', 'revision_modelo', 'fuente_modelo', 'analizada_utc', 'inferencia_ms', 'predicciones_top3_json', 'gradcam_json', 'disparador', 'movimiento_visual', 'deteccion_planta_json', 'evento_temperatura', 'evento_humedad', 'estado_visual_general', 'evaluacion_visual_json', 'referencia_visual', 'referencia_visual_json', 'recorte_planta_json'],
     ...photos.map((photo, index) => {
       const filename = `${photo.label}/${new Date(photo.capturedAt).toISOString().replaceAll(':', '-').replaceAll('.', '-')}_${index + 1}.jpg`;
       const reading = photo.reading;
@@ -73,13 +74,14 @@ export async function createPhotoDatasetArchive(photos: PhotoRecord[]) {
         photo.vision?.heatmap ? JSON.stringify(photo.vision.heatmap) : '',
         photo.capture?.trigger ?? 'manual',
         photo.capture?.motionScore,
-        photo.capture ? JSON.stringify(photo.capture.detector) : '',
+        photo.plantDetection || photo.capture ? JSON.stringify(photo.plantDetection ?? photo.capture?.detector) : '',
         photo.capture?.temperatureEventId,
         photo.capture?.humidityEventId,
         photo.health?.status,
         photo.health ? JSON.stringify(photo.health) : '',
         photo.healthReference?.label,
         photo.healthReference ? JSON.stringify(photo.healthReference) : '',
+        photo.vision?.crop ? JSON.stringify(photo.vision.crop) : '',
       ].map(csvCell);
     }),
   ];

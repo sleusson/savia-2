@@ -4,6 +4,7 @@ import { strFromU8, unzipSync } from 'fflate';
 import { createPhotoDatasetArchive, type PhotoRecord } from '../lib/photo-dataset.ts';
 import { rankVisionLogits, VISION_LABELS } from '../lib/vision-result.ts';
 import { assessPlantHealth, HEALTH_LABELS, HEALTH_SOURCE, HEALTH_REVISION, HealthPrototypesSchema } from '../lib/plant-health.ts';
+import { selectPlantCrop, PLANT_DETECTOR_SOURCE, PLANT_DETECTOR_REVISION, type PlantDetection } from '../lib/plant-detection.ts';
 
 const reading = {
   v: 2 as const, boot: 'abcdef01', seq: 4, up: 8000, ts: 1791870000000,
@@ -36,9 +37,14 @@ test('requires at least one photo for export', async () => {
 
 test('exports model inference separately from the human training label', async () => {
   const vision = rankVisionLogits(VISION_LABELS.map((_, index) => index === 5 ? 10 : 0), 30, new Float32Array(15 * 49).fill(1));
+  const plantDetection: PlantDetection = {
+    source: PLANT_DETECTOR_SOURCE, revision: PLANT_DETECTOR_REVISION, inferenceMs: 10,
+    plants: [{ score: 0.9, box: [0.1, 0.2, 0.8, 0.7] }],
+  };
+  vision.crop = selectPlantCrop(plantDetection, 1000, 500);
   const photo: PhotoRecord = {
     id: 'capture-inferred', label: 'sana', capturedAt: reading.ts,
-    image: new Blob(['fixture'], { type: 'image/jpeg' }), reading, vision,
+    image: new Blob(['fixture'], { type: 'image/jpeg' }), reading, vision, plantDetection,
   };
   const files = unzipSync(await createPhotoDatasetArchive([photo]));
   const manifest = strFromU8(files['manifest.csv']);
@@ -48,6 +54,9 @@ test('exports model inference separately from the human training label', async (
   assert.ok(manifest.includes(new Date(vision.analyzedAt).toISOString()));
   assert.ok(manifest.includes(`"${JSON.stringify(vision.predictions).replaceAll('"', '""')}"`));
   assert.ok(manifest.includes(`"${JSON.stringify(vision.heatmap).replaceAll('"', '""')}"`));
+  assert.match(manifest, /recorte_planta_json/);
+  assert.ok(manifest.includes(`"${JSON.stringify(vision.crop).replaceAll('"', '""')}"`));
+  assert.ok(manifest.includes(`"${JSON.stringify(plantDetection).replaceAll('"', '""')}"`));
   assert.equal(photo.label, 'sana');
 });
 

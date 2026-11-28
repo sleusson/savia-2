@@ -172,7 +172,7 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert,
       if (!photo) throw new Error('No se pudo generar la fotografía. Vuelve a intentarlo.');
       if (!mountedRef.current || !stream || streamRef.current !== stream || !stream.getVideoTracks().some(track => track.readyState === 'live') ||
           (details.capture && !automaticRef.current)) throw new Error('La captura fue interrumpida.');
-      const record: PhotoRecord = { id: crypto.randomUUID(), image: photo, ...details };
+      const record: PhotoRecord = { id: crypto.randomUUID(), image: photo, ...details, plantDetection: detector };
       await savePhoto(record);
       if (mountedRef.current) {
         setPhotos(current => [record, ...current]);
@@ -296,7 +296,13 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert,
       await savePhotoHealth(photo.id, health);
       if (!active()) return;
       if (mountedRef.current) setPhotos(current => current.map(item => item.id === photo.id ? { ...item, health } : item));
-      const vision = await classifierRef.current.analyze(photo.image);
+      let detection = photo.plantDetection ?? photo.capture?.detector;
+      if (!detection?.plants.length) {
+        detectorRef.current ??= new LocalVisionClassifier();
+        detection = await detectorRef.current.detectPhotoPlants(photo.image);
+        if (!active()) return;
+      }
+      const vision = await classifierRef.current.analyze(photo.image, detection);
       if (!active()) return;
       await savePhotoPrediction(photo.id, vision);
       if (mountedRef.current) {
@@ -510,7 +516,7 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert,
                   </div>}
                   {photo.vision && <div className="vision-result">
                     <strong>Swin especializado: {photo.vision.predictions[0].score < VISION_SCORE_THRESHOLD ? 'Resultado incierto' : !photo.vision.predictions[0].label.startsWith('Tomato') ? 'Clase ajena al tomate' : 'Sugerencia del modelo'}</strong>
-                    <small>Solo clases de tomate, papa y pimiento; no valida otras especies. Este Grad-CAM explica Swin, no la evaluación general de CLIP.</small>
+                    <small>Swin analiza el recorte de la planta detectada y conserva la foto original. Solo clases de tomate, papa y pimiento; no valida otras especies. Este Grad-CAM explica Swin, no la evaluación general de CLIP.</small>
                     {photo.vision.predictions.map(prediction => <span key={prediction.label}>{visionLabelName(prediction.label)} · {(prediction.score * 100).toFixed(1)} %</span>)}
                     <small>Inferencia: {Math.round(photo.vision.inferenceMs)} ms · no cambia tu etiqueta manual</small>
                     <VisionHeatmap photo={photo}/>

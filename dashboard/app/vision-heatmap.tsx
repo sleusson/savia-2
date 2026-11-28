@@ -6,19 +6,21 @@ export default function VisionHeatmap({ photo }: { photo: PhotoRecord }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [error, setError] = useState('');
   const heatmap = photo.vision?.heatmap;
+  const crop = photo.vision?.crop;
   useEffect(() => {
     let active = true;
     setError('');
-    if (!heatmap) return;
+    if (!heatmap || !crop) return;
     createImageBitmap(photo.image).then(bitmap => {
       try {
         if (!active) return;
         const canvas = canvasRef.current;
         const context = canvas?.getContext('2d');
         if (!canvas || !context) throw new Error('No se pudo dibujar el mapa Grad-CAM.');
-        canvas.width = Math.min(bitmap.width, 640);
-        canvas.height = Math.max(1, Math.round(bitmap.height * canvas.width / bitmap.width));
-        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        if (bitmap.width !== crop.sourceWidth || bitmap.height !== crop.sourceHeight) throw new Error('La fotografía no coincide con las dimensiones del recorte analizado.');
+        canvas.width = Math.min(crop.width, 640);
+        canvas.height = Math.max(1, Math.round(crop.height * canvas.width / crop.width));
+        context.drawImage(bitmap, crop.x, crop.y, crop.width, crop.height, 0, 0, canvas.width, canvas.height);
         if (!heatmap.values.some(value => value > 0)) return;
         const overlay = document.createElement('canvas');
         overlay.width = overlay.height = 7;
@@ -34,11 +36,13 @@ export default function VisionHeatmap({ photo }: { photo: PhotoRecord }) {
       } finally { bitmap.close(); }
     }).catch(reason => { if (active) setError(reason instanceof Error ? reason.message : 'No se pudo mostrar Grad-CAM.'); });
     return () => { active = false; };
-  }, [photo.image, heatmap]);
+  }, [photo.image, heatmap, crop]);
   if (!heatmap) return <small>Resultado anterior sin Grad-CAM. Analiza de nuevo para generar el mapa.</small>;
+  if (!crop) return <small>Mapa anterior sin recorte de planta. Analiza de nuevo para generar Grad-CAM solo sobre la planta detectada.</small>;
   return <figure className="vision-heatmap">
-    <canvas ref={canvasRef} role="img" aria-label={`Foto con Grad-CAM de ${visionLabelName(heatmap.classLabel)}`}/>
-    <figcaption>Grad-CAM · {visionLabelName(heatmap.classLabel)} · cuadrícula 7×7 interpolada</figcaption>
+    <canvas ref={canvasRef} role="img" aria-label={`Planta recortada con Grad-CAM de ${visionLabelName(heatmap.classLabel)}`}/>
+    <figcaption>Grad-CAM sobre la planta detectada · {visionLabelName(heatmap.classLabel)} · cuadrícula 7×7 interpolada</figcaption>
+    <small>Recorte {crop.width}×{crop.height} px en ({crop.x}, {crop.y}); detección {(crop.score * 100).toFixed(1)} %. Se usa la planta de mayor puntuación. El cuadro puede incluir fondo o maceta; no es una segmentación por píxel.</small>
     <div className="heatmap-legend"><span>Baja contribución</span><i/><span>Alta contribución</span></div>
     {!heatmap.values.some(value => value > 0) && <small>Sin activación positiva para esta clase; el mapa no es informativo.</small>}
     <small>Explica la clasificación, no localiza lesiones ni confirma un diagnóstico.</small>

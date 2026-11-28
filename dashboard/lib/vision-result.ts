@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PlantCropSchema } from './plant-detection.ts';
 
 export const VISION_SOURCE = 'gianlab/swin-tiny-patch4-window7-224-finetuned-plantdisease';
 export const VISION_REVISION = '40c6d98b4c29bb08f61776895ee0488d039988b0';
@@ -17,6 +18,7 @@ export const VisionResultSchema = z.object({
   revision: z.literal(VISION_REVISION),
   analyzedAt: z.number().int().positive(),
   inferenceMs: z.number().finite().nonnegative(),
+  crop: PlantCropSchema.optional(),
   predictions: z.array(z.object({
     label: z.enum(VISION_LABELS), score: z.number().finite().min(0).max(1),
   }).strict()).length(3),

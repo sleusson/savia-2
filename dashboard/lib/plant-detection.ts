@@ -17,6 +17,36 @@ export const PlantDetectionSchema = z.object({
 });
 export type PlantDetection = z.infer<typeof PlantDetectionSchema>;
 
+const imageDimension = z.number().int().positive().safe();
+export const PlantCropSchema = z.object({
+  source: z.literal(PLANT_DETECTOR_SOURCE),
+  revision: z.literal(PLANT_DETECTOR_REVISION),
+  ...PlantDetectionSchema.shape.plants.element.shape,
+  sourceWidth: imageDimension, sourceHeight: imageDimension,
+  x: z.number().int().nonnegative(), y: z.number().int().nonnegative(),
+  width: imageDimension, height: imageDimension,
+}).strict().refine(crop => {
+  const [top, left, bottom, right] = crop.box;
+  return crop.x === Math.floor(left * crop.sourceWidth) && crop.y === Math.floor(top * crop.sourceHeight) &&
+    crop.width === Math.ceil(right * crop.sourceWidth) - crop.x &&
+    crop.height === Math.ceil(bottom * crop.sourceHeight) - crop.y;
+}, 'El recorte no coincide con la planta detectada y las dimensiones originales.');
+export type PlantCrop = z.infer<typeof PlantCropSchema>;
+
+export function selectPlantCrop(detection: PlantDetection, sourceWidth: number, sourceHeight: number): PlantCrop {
+  const valid = PlantDetectionSchema.parse(detection);
+  imageDimension.parse(sourceWidth);
+  imageDimension.parse(sourceHeight);
+  if (!valid.plants.length) throw new Error('No se detectó una planta en maceta para recortar. No se genera Grad-CAM; la fotografía original se conserva.');
+  const plant = valid.plants.reduce((best, candidate) => candidate.score > best.score ? candidate : best);
+  const [top, left, bottom, right] = plant.box;
+  const x = Math.floor(left * sourceWidth), y = Math.floor(top * sourceHeight);
+  return PlantCropSchema.parse({
+    source: valid.source, revision: valid.revision, ...plant, sourceWidth, sourceHeight,
+    x, y, width: Math.ceil(right * sourceWidth) - x, height: Math.ceil(bottom * sourceHeight) - y,
+  });
+}
+
 export function requireDetectedPlant(detection: PlantDetection) {
   PlantDetectionSchema.parse(detection);
   if (!detection.plants.length) throw new Error('No se detectó una planta en maceta. No se guardó ninguna foto; coloca la planta frente a la cámara y vuelve a intentarlo.');

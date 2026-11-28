@@ -131,6 +131,11 @@ por separado de la etiqueta humana. Después ejecuta localmente un Swin
 preentrenado, convertido a ONNX, sin enviar la imagen. Muestra tres clases,
 puntuaciones relativas y Grad-CAM de la clase principal, conserva la etiqueta
 humana y exporta la predicción y los 49 valores del mapa por separado.
+Swin recibe solo el recorte de la planta en maceta de mayor puntuación del
+detector; Grad-CAM se superpone a ese mismo recorte, no a la foto completa.
+Conserva el JPEG original y exporta la caja en `recorte_planta_json`.
+Sin planta detectada no genera Grad-CAM; los mapas antiguos sin recorte requieren
+reanálisis. La caja puede contener maceta/fondo: no es segmentación por píxel.
 Una clase de tomate no saludable ≥70 % solicita ventilación durante tres minutos
 únicamente con telemetría reciente `simulation=true` y sin órdenes pendientes.
 Una evaluación CLIP saludable o incierta bloquea la orden por visión; las otras

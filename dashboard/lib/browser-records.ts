@@ -45,6 +45,7 @@ export async function savePhoto(photo:PhotoRecord){
  if(photo.reading)Measurement.parse(photo.reading);
  if(photo.health)PlantHealthSchema.parse(photo.health);
  if(photo.healthReference)HealthReferenceSchema.parse(photo.healthReference);
+ if(photo.plantDetection)PlantDetectionSchema.parse(photo.plantDetection);
  if(photo.capture){
   PlantDetectionSchema.parse(photo.capture.detector);
   if(!CAPTURE_TRIGGERS.includes(photo.capture.trigger)||!Number.isFinite(photo.capture.motionScore)||photo.capture.motionScore<0||photo.capture.motionScore>1)throw new Error('El evento de captura no es válido.');
