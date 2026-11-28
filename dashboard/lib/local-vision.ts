@@ -1,6 +1,7 @@
 import { VisionResultSchema, type VisionResult } from './vision-result';
 import type { z } from 'zod';
 import { PLANT_DETECTOR_SIZE, PlantDetectionSchema, type PlantDetection } from './plant-detection';
+import { PlantHealthSchema, type PlantHealth } from './plant-health';
 
 export class LocalVisionClassifier {
   private worker: Worker | null = null;
@@ -46,13 +47,25 @@ export class LocalVisionClassifier {
     if (this.busy) throw new Error('Ya hay una imagen en análisis. Espera a que termine.');
     this.busy = true;
     try {
-      return await this.analyzeImage(image);
+      return await this.analyzeImage(image, 'vision');
     } finally {
       this.busy = false;
     }
   }
 
-  private async analyzeImage(image: Blob): Promise<VisionResult> {
+  async assessHealth(image: Blob): Promise<PlantHealth> {
+    if (this.busy) throw new Error('Ya hay una imagen en análisis. Espera a que termine.');
+    this.busy = true;
+    try {
+      return await this.analyzeImage(image, 'health');
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private analyzeImage(image: Blob, task: 'vision'): Promise<VisionResult>;
+  private analyzeImage(image: Blob, task: 'health'): Promise<PlantHealth>;
+  private async analyzeImage(image: Blob, task: 'vision' | 'health'): Promise<VisionResult | PlantHealth> {
     const generation = this.generation;
     const bitmap = await createImageBitmap(image);
     if (generation !== this.generation) {
@@ -65,17 +78,21 @@ export class LocalVisionClassifier {
     if (!context) { bitmap.close(); throw new Error('No se pudo preparar la imagen para el modelo.'); }
     context.imageSmoothingEnabled = true;
     context.imageSmoothingQuality = 'high';
-    context.drawImage(bitmap, 0, 0, 224, 224);
+    if (task === 'health') {
+      const side = Math.min(bitmap.width, bitmap.height);
+      context.drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, 224, 224);
+    } else context.drawImage(bitmap, 0, 0, 224, 224);
     bitmap.close();
     const rgba = context.getImageData(0, 0, 224, 224).data;
-    const mean = [0.485, 0.456, 0.406], std = [0.229, 0.224, 0.225];
+    const mean = task === 'health' ? [0.48145466, 0.4578275, 0.40821073] : [0.485, 0.456, 0.406];
+    const std = task === 'health' ? [0.26862954, 0.26130258, 0.27577711] : [0.229, 0.224, 0.225];
     const pixels = new Float32Array(3 * 224 * 224);
     for (let channel = 0; channel < 3; channel++) {
       for (let index = 0; index < 224 * 224; index++) {
         pixels[channel * 224 * 224 + index] = (rgba[index * 4 + channel] / 255 - mean[channel]) / std[channel];
       }
     }
-    return this.request(pixels, 'vision', VisionResultSchema);
+    return task === 'health' ? this.request(pixels, task, PlantHealthSchema) : this.request(pixels, task, VisionResultSchema);
   }
 
   async detectPlants(frame: HTMLCanvasElement): Promise<PlantDetection> {
@@ -98,7 +115,7 @@ export class LocalVisionClassifier {
     }
   }
 
-  private request<T>(pixels: Float32Array | Uint8Array, task: 'vision' | 'plant', schema: z.ZodType<T>): Promise<T> {
+  private request<T>(pixels: Float32Array | Uint8Array, task: 'vision' | 'plant' | 'health', schema: z.ZodType<T>): Promise<T> {
     const worker = this.getWorker();
     return new Promise((resolve, reject) => {
       const id = ++this.nextId;
@@ -112,7 +129,8 @@ export class LocalVisionClassifier {
         id, pixels, task,
         modelUrl: new URL(`${import.meta.env.BASE_URL}models/${task === 'plant'
           ? 'plant-detector-c5cae0f/ssd-mobilenet-v1-int8.onnx'
-          : 'plant-swin-40c6d98/plant-gradcam-int8.onnx'}`, document.baseURI).href,
+          : task === 'health' ? 'plant-health-clip-6b7c523/vision-uint8.onnx'
+            : 'plant-swin-40c6d98/plant-gradcam-int8.onnx'}`, document.baseURI).href,
       }, [pixels.buffer]);
     });
   }

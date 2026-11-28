@@ -3,6 +3,7 @@ import test from 'node:test';
 import { visionVentilationDecision } from '../lib/vision-ventilation.ts';
 import { rankVisionLogits, type VisionResult } from '../lib/vision-result.ts';
 import type { Reading } from '../lib/protocol.ts';
+import { assessPlantHealth, HEALTH_LABELS, HEALTH_SOURCE, HEALTH_REVISION, HealthPrototypesSchema } from '../lib/plant-health.ts';
 
 const reading: Reading = {
   v: 2, boot: 'abcdef01', seq: 1, up: 5000, ts: 1795820000000,
@@ -33,4 +34,16 @@ test('vision orders require fresh explicit simulated telemetry, valid sensors an
     { ...connection, pending: true },
   ]) assert.equal(visionVentilationDecision(vision, reading, state).action, 'blocked');
   assert.equal(visionVentilationDecision(vision, { ...reading, fan: true }, connection).action, 'none');
+});
+
+test('general healthy or uncertain assessments veto vision orders but cannot bypass specialist simulation guards', () => {
+  const prototypes = HealthPrototypesSchema.parse({
+    source: HEALTH_SOURCE, revision: HEALTH_REVISION, prototypeVersion: 1,
+    prototypes: HEALTH_LABELS.map((label, index) => ({ label, embedding: Array.from({ length: 512 }, (_, i) => i === index ? 1 : 0) })),
+  });
+  const assessment = (index: number) => assessPlantHealth(Array.from({ length: 512 }, (_, i) => i === index ? 1 : 0), prototypes, 10);
+  assert.equal(visionVentilationDecision(vision, reading, connection, assessment(0)).action, 'none');
+  assert.equal(visionVentilationDecision(vision, reading, connection, assessment(4)).action, 'none');
+  assert.equal(visionVentilationDecision(vision, reading, connection, assessment(1)).action, 'on');
+  assert.equal(visionVentilationDecision(vision, { ...reading, simulation: false }, connection, assessment(2)).action, 'blocked');
 });

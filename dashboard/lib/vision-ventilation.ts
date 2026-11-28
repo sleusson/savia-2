@@ -1,10 +1,15 @@
 import { isFresh, type Reading } from './protocol.ts';
 import { VISION_SCORE_THRESHOLD, type VisionResult } from './vision-result.ts';
+import type { PlantHealth } from './plant-health.ts';
 
 export function visionVentilationDecision(
   vision: VisionResult, reading: Reading | null,
   connection: { connected: boolean; lastLive: number; now: number; pending: boolean },
+  health?: PlantHealth,
 ): { action: 'none' | 'blocked' | 'on'; message: string } {
+  if (health?.status === 'aspecto-saludable' || health?.status === 'incierto') {
+    return { action: 'none', message: 'Evaluación general saludable o incierta: no se solicita ventilación por visión. El control ambiental sigue intacto.' };
+  }
   const prediction = vision.predictions[0];
   if (!prediction.label.startsWith('Tomato')) return { action: 'none', message: 'Clase ajena al tomate: no se envía ninguna orden.' };
   if (prediction.score < VISION_SCORE_THRESHOLD) return { action: 'none', message: 'Resultado incierto: no se envía ninguna orden.' };

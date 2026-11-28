@@ -107,7 +107,7 @@ sin planta no se guarda la foto.
 El modo automático requiere activación adicional: SSD-MobileNet detecta plantas
 en maceta y una comparación de fotogramas detecta cambios visuales. Al aparecer
 una planta o detectar movimiento con planta presente, guarda y analiza una foto
-**Sin revisar** con Swin y Grad-CAM. También muestra y registra alertas de
+**Sin revisar** con CLIP y Swin con Grad-CAM. También muestra y registra alertas de
 temperatura **<20 °C o >60 °C** y humedad **<50 % o >85 %**, incluso sin planta.
 Con cámara y modo activos captura una foto por episodio solo si detecta planta.
 Una foto cubre ambas alertas si coinciden; si no hay planta, espera mientras
@@ -120,13 +120,19 @@ modifican los umbrales del firmware. Puedes revisar las etiquetas y exportar
 el disparador, la detección y los eventos de temperatura y humedad junto con los datos originales.
 Consulta [funcionamiento, modelos y límites](../dashboard/README.md#captura-automática-y-alertas-térmicas).
 
-En cada captura guardada, **Analizar hoja** ejecuta localmente un Swin
+En cada captura guardada, **Analizar hoja** ejecuta primero un prototipo CLIP
+preentrenado local: aspecto saludable, posibles signos de enfermedad,
+deterioro foliar visible o incierto. Sus categorías zero-shot no son un
+diagnóstico validado para cualquier planta. Guarda esta evaluación y la exporta
+por separado de la etiqueta humana. Después ejecuta localmente un Swin
 preentrenado, convertido a ONNX, sin enviar la imagen. Muestra tres clases,
 puntuaciones relativas y Grad-CAM de la clase principal, conserva la etiqueta
 humana y exporta la predicción y los 49 valores del mapa por separado.
 Una clase de tomate no saludable ≥70 % solicita ventilación durante tres minutos
 únicamente con telemetría reciente `simulation=true` y sin órdenes pendientes.
-Una clase saludable no envía órdenes; recargar tampoco repite la acción.
+Una evaluación CLIP saludable o incierta bloquea la orden por visión; las otras
+evaluaciones no sustituyen los requisitos de Swin y del simulador. Una clase
+Swin saludable no envía órdenes; recargar tampoco repite la acción.
 La tarjeta ambiental aprende una referencia normal confirmada
 por el usuario (mínimo 60 lecturas durante cinco minutos); no es preentrenada.
 La inferencia visual, Grad-CAM y su persistencia se comprobaron en navegador de

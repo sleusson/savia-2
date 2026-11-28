@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { Camera, CameraOff, Download, ShieldCheck, Trash2 } from 'lucide-react';
-import { deletePhoto, readPhotos, savePhoto, savePhotoPrediction, savePhotoLabel } from '../lib/browser-records';
+import { deletePhoto, readPhotos, savePhoto, savePhotoPrediction, savePhotoLabel, savePhotoHealth } from '../lib/browser-records';
 import { createPhotoDatasetArchive, PHOTO_LABELS, type PhotoLabel, type PhotoRecord } from '../lib/photo-dataset';
 import type { Reading } from '../lib/protocol';
 import { LocalVisionClassifier } from '../lib/local-vision';
@@ -10,6 +10,7 @@ import VisionHeatmap from './vision-heatmap';
 import { AutomaticCaptureGate, MOTION_THRESHOLD, visualMotionScore } from '../lib/automatic-capture';
 import { isRecentTemperatureReading, isRecentHumidityReading, type TemperatureAlert, type HumidityAlert } from '../lib/temperature-alert';
 import { requireDetectedPlant, type PlantDetection } from '../lib/plant-detection';
+import { healthNames, type PlantHealth } from '../lib/plant-health';
 
 const labelNames: Record<PhotoLabel, string> = {
   sana: 'Se ve sana',
@@ -39,7 +40,7 @@ function localStorageError(error: unknown) {
   return error instanceof Error ? error.message : 'No se pudo completar la operación local.';
 }
 
-export default function CameraSection({ reading, onPrediction, temperatureAlert, humidityAlert }: { reading: Reading | null; onPrediction: (result: VisionResult) => string; temperatureAlert: TemperatureAlert | null; humidityAlert: HumidityAlert | null }) {
+export default function CameraSection({ reading, onPrediction, temperatureAlert, humidityAlert }: { reading: Reading | null; onPrediction: (result: VisionResult, health: PlantHealth) => string; temperatureAlert: TemperatureAlert | null; humidityAlert: HumidityAlert | null }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const photoUrlRef = useRef('');
@@ -267,14 +268,19 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert,
     setAnalysisNotice('');
     try {
       classifierRef.current ??= new LocalVisionClassifier();
+      const health = await classifierRef.current.assessHealth(photo.image);
+      if (!active()) return;
+      await savePhotoHealth(photo.id, health);
+      if (!active()) return;
+      if (mountedRef.current) setPhotos(current => current.map(item => item.id === photo.id ? { ...item, health } : item));
       const vision = await classifierRef.current.analyze(photo.image);
       if (!active()) return;
       await savePhotoPrediction(photo.id, vision);
       if (mountedRef.current) {
         setPhotos(current => current.map(item => item.id === photo.id ? { ...item, vision } : item));
-        if (active()) setAnalysisNotice(allowVentilation
-          ? latestRef.current.onPrediction(vision)
-          : 'Captura automática sin planta detectada: análisis orientativo, sin órdenes al ventilador.');
+        if (active()) setAnalysisNotice(!allowVentilation
+          ? 'Captura histórica sin planta detectada: análisis orientativo, sin órdenes al ventilador.'
+          : latestRef.current.onPrediction(vision, health));
       }
     } finally {
       if (mountedRef.current) setAnalyzingId(null);
@@ -451,7 +457,7 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert,
         </div>
         {datasetError && <p className="camera-error" role="alert">{datasetError}</p>}
         {analysisNotice && <p className="camera-note vision-action" role="status">{analysisNotice}</p>}
-        {analyzingId && <p className="camera-note" role="status">Analizando localmente. La primera vez se carga el modelo preentrenado; puede tardar hasta dos minutos. La foto no sale del navegador.</p>}
+        {analyzingId && <p className="camera-note" role="status">Evaluando el estado visual y ejecutando Swin localmente. La primera vez se descarga CLIP (~85 MiB) además de Swin; puede tardar hasta dos minutos por modelo. La foto no sale del navegador.</p>}
         {photos.length > 0
           ? <ul className="photo-list">{photos.map(photo => (
               <li key={photo.id}>
@@ -468,8 +474,17 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert,
                   <small>{photo.reading
                     ? `Lectura #${photo.reading.seq} · ${photo.reading.temperature?.toFixed(1) ?? '—'} °C · ${photo.reading.humidity?.toFixed(1) ?? '—'} % HR`
                     : 'Sin lectura ambiental asociada'}</small>
+                  {photo.health && <div className="vision-result plant-health-result">
+                    <strong>Evaluación visual general: {healthNames[photo.health.status]}</strong>
+                    <small>CLIP preentrenado · prototipo experimental para imágenes de distintas plantas. No confirma salud, enfermedad ni causa del deterioro.</small>
+                    {photo.health.candidates.filter(candidate => candidate.label !== 'fuera-de-alcance').map(candidate => (
+                      <span key={candidate.label}>{healthNames[candidate.label]} · puntuación relativa {(candidate.score * 100).toFixed(1)} %</span>
+                    ))}
+                    <small>Evaluación: {Math.round(photo.health.inferenceMs)} ms. Enfermedad y deterioro pueden coexistir; si el modelo no los distingue, el resultado es incierto.</small>
+                  </div>}
                   {photo.vision && <div className="vision-result">
-                    <strong>{photo.vision.predictions[0].score < VISION_SCORE_THRESHOLD ? 'Resultado incierto' : !photo.vision.predictions[0].label.startsWith('Tomato') ? 'Clase ajena al tomate' : 'Sugerencia del modelo'}</strong>
+                    <strong>Swin especializado: {photo.vision.predictions[0].score < VISION_SCORE_THRESHOLD ? 'Resultado incierto' : !photo.vision.predictions[0].label.startsWith('Tomato') ? 'Clase ajena al tomate' : 'Sugerencia del modelo'}</strong>
+                    <small>Solo clases de tomate, papa y pimiento; no valida otras especies. Este Grad-CAM explica Swin, no la evaluación general de CLIP.</small>
                     {photo.vision.predictions.map(prediction => <span key={prediction.label}>{visionLabelName(prediction.label)} · {(prediction.score * 100).toFixed(1)} %</span>)}
                     <small>Inferencia: {Math.round(photo.vision.inferenceMs)} ms · no cambia tu etiqueta manual</small>
                     <VisionHeatmap photo={photo}/>
@@ -482,9 +497,10 @@ export default function CameraSection({ reading, onPrediction, temperatureAlert,
             ))}</ul>
           : <p className="camera-note">Aún no hay fotos. Las automáticas quedan «Sin revisar»; puedes etiquetarlas después. No se envían al servidor.</p>}
         <small className="dataset-disclaimer">“Sana” y “síntomas visibles” son etiquetas visuales, no un diagnóstico. Revisa las fotos antes de usarlas para entrenar un modelo.</small>
-        <small className="dataset-disclaimer">Regla experimental Wokwi: una nueva clase de tomate no saludable con puntuación ≥70 % solicita encender durante 3 minutos, solo con telemetría reciente y simulation=true. Una clase saludable, incierta o ajena al tomate no envía órdenes. No se reintenta al recargar ni se controla hardware físico. Ventilar no constituye un tratamiento de la enfermedad.</small>
+        <small className="dataset-disclaimer">Regla experimental Wokwi: solo una clase Swin de tomate no saludable con puntuación ≥70 % puede solicitar encender durante 3 minutos, con telemetría reciente y simulation=true. CLIP no amplía el control a otras especies: si su evaluación es saludable o incierta, no se solicita ventilación por visión. No se reintenta al recargar ni se controla hardware físico. Ventilar no constituye un tratamiento de la enfermedad.</small>
+        <small className="dataset-disclaimer">Evaluación general: CLIP compara la imagen con descripciones de aspecto saludable, posibles enfermedades y deterioro. No está entrenado ni validado como diagnóstico universal de plantas. Se necesita evaluación con imágenes etiquetadas antes de atribuirle precisión.</small>
         <small className="dataset-disclaimer">Visión: <a href={`https://huggingface.co/${VISION_SOURCE}`} target="_blank" rel="noreferrer">Swin preentrenado · Apache-2.0</a>. Muestra tres puntuaciones relativas del modelo, no probabilidades verificadas de enfermedad. Usa una hoja de tomate centrada y con buena luz; no detecta automáticamente imágenes ajenas a sus clases. No está validado para este cultivo ni sustituye una evaluación experta.</small>
-        <small className="dataset-disclaimer">Presencia: SSD-MobileNet preentrenado en COCO, categoría «planta en maceta», umbral 50 %. No identifica hojas sueltas, especies ni enfermedades de forma fiable. Movimiento significa cambio visual entre fotogramas, no lectura del MPU6050; mover la cámara también puede disparar una captura. Una captura por movimiento sin planta detectada se analiza, pero nunca solicita ventilación.</small>
+        <small className="dataset-disclaimer">Presencia: SSD-MobileNet preentrenado en COCO, categoría «planta en maceta», umbral 50 %. No identifica hojas sueltas, especies ni enfermedades de forma fiable. Movimiento significa cambio visual entre fotogramas, no lectura del MPU6050; mover la cámara también puede disparar una captura. Sin planta detectada no se guardan nuevas fotografías.</small>
       </div>
     </section>
   );

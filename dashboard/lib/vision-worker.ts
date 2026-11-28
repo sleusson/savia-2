@@ -3,10 +3,26 @@ import wasmUrl from '@onnxruntime-wasm-binary?url';
 import wasmModuleUrl from '@onnxruntime-wasm-module?url';
 import { rankVisionLogits } from './vision-result';
 import { PLANT_DETECTOR_SIZE, selectPlantDetections } from './plant-detection';
+import { assessPlantHealth, HealthPrototypesSchema, type HealthPrototypes } from './plant-health';
 
 ort.env.wasm.numThreads = 1;
 ort.env.wasm.wasmPaths = { wasm: wasmUrl, mjs: wasmModuleUrl };
 const sessions = new Map<string, Promise<ort.InferenceSession>>();
+const healthPrototypes = new Map<string, Promise<HealthPrototypes>>();
+
+async function loadHealthPrototypes(modelUrl: string) {
+  const url = new URL('prototypes.json', modelUrl).href;
+  if (new URL(url).origin !== self.location.origin) throw new Error('El prototipo debe cargarse desde este mismo sitio.');
+  let prototypes = healthPrototypes.get(url);
+  if (!prototypes) {
+    prototypes = fetch(url).then(async response => {
+      if (!response.ok) throw new Error(`No se pudieron cargar las categorías del modelo (HTTP ${response.status}).`);
+      return HealthPrototypesSchema.parse(await response.json());
+    }).catch(error => { healthPrototypes.delete(url); throw error; });
+    healthPrototypes.set(url, prototypes);
+  }
+  return prototypes;
+}
 
 async function loadSession(modelUrl: string) {
   let session = sessions.get(modelUrl);
@@ -22,7 +38,7 @@ async function loadSession(modelUrl: string) {
   return session;
 }
 
-self.onmessage = async (event: MessageEvent<{ id: number; pixels: Float32Array | Uint8Array; modelUrl: string; task?: 'vision' | 'plant' }>) => {
+self.onmessage = async (event: MessageEvent<{ id: number; pixels: Float32Array | Uint8Array; modelUrl: string; task?: 'vision' | 'plant' | 'health' }>) => {
   const { id, pixels, modelUrl, task = 'vision' } = event.data;
   try {
     if (task === 'plant') {
@@ -46,8 +62,15 @@ self.onmessage = async (event: MessageEvent<{ id: number; pixels: Float32Array |
       throw new Error('La imagen procesada no coincide con la entrada del modelo.');
     }
     const model = await loadSession(modelUrl);
+    const prototypes = task === 'health' ? await loadHealthPrototypes(modelUrl) : null;
     const start = performance.now();
     const outputs = await model.run({ pixel_values: new ort.Tensor('float32', pixels, [1, 3, 224, 224]) });
+    if (prototypes) {
+      const embedding = outputs.image_embeds?.data;
+      if (!(embedding instanceof Float32Array)) throw new Error('El modelo general no devolvió el vector de imagen esperado.');
+      self.postMessage({ id, ok: true, result: assessPlantHealth(embedding, prototypes, performance.now() - start) });
+      return;
+    }
     const logits = outputs.logits;
     const gradcam = outputs.gradcam;
     if (!logits || !(logits.data instanceof Float32Array) || !gradcam || !(gradcam.data instanceof Float32Array)) {

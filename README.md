@@ -21,6 +21,7 @@ El enunciado solicita un caso de monitoreo, un servidor Ubuntu, envío de lectur
 
 - [wokwi/](wokwi/): circuito, programa ESP32 y bibliotecas de la simulación.
 - [dashboard/](dashboard/): código fuente editable del tablero, sus pruebas y las instrucciones para generar el sitio publicado.
+- [Arquitectura, lógica y montaje en Wokwi](.github/modernize/assessment/engines/facts/architecture-diagram.md): diagramas, reglas de captura y análisis, cableado y guía de ejecución del nodo virtual.
 - [server/](server/): aplicación Python, puente MQTT, servicios de ejecución y prueba del servidor.
 - [local-ubuntu/Dockerfile](local-ubuntu/Dockerfile): entorno Ubuntu 24.04 para reproducir la etapa local con SQLite y CSV.
 - [aws/savia-iot.yaml](aws/savia-iot.yaml): plantilla CloudFormation para AWS Academy Learner Lab. Define una VM Ubuntu en subred pública, IP elástica y PostgreSQL RDS en subredes privadas.
@@ -52,6 +53,8 @@ El dashboard guarda imágenes de la cámara del portátil y ejecuta Swin con Gra
 El DHT22 simulado entrega temperatura y humedad relativa del aire. El ESP32 publica las lecturas por MQTT; un puente en Ubuntu las recibe y las entrega por HTTP a la aplicación Python. Esta valida cada registro y lo conserva en PostgreSQL y CSV. En modo automático, el indicador de ventilación se enciende por encima de 30 °C y se apaga por debajo de 27 °C; entre esos límites mantiene su estado. La decisión local funciona aunque la conexión se interrumpa.
 
 El tablero muestra las lecturas del prototipo y permite consultar historial y controles. Su sección de clima utiliza Open-Meteo para **estimaciones exteriores y pronósticos** de la ubicación que el usuario seleccione. Estos datos no son mediciones dentro del invernadero y nunca reemplazan una lectura ausente del DHT22. La visión usa pesos preentrenados de terceros y el detector ambiental es estadístico calibrable; no se ha medido precisión sobre plantas reales de Savia.
+
+La evaluación visual general utiliza un prototipo CLIP preentrenado local para señalar aspecto saludable, posibles signos de enfermedad, deterioro visible o incertidumbre. Sus categorías son zero-shot y no constituyen un diagnóstico validado para cualquier planta. Se conserva separado el análisis Swin y su Grad-CAM. Consulta [modelo general y límites](dashboard/README.md#evaluación-visual-general-clip).
 
 ## Evidencia y límites
 

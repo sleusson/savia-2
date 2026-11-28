@@ -4,6 +4,7 @@ import { VisionResultSchema, type VisionResult } from './vision-result';
 import { PlantDetectionSchema } from './plant-detection';
 import { CAPTURE_TRIGGERS } from './automatic-capture';
 import { temperatureBand, humidityBand } from './temperature-alert';
+import { PlantHealthSchema, type PlantHealth } from './plant-health';
 let connection:Promise<IDBDatabase>|undefined;
 function db(){
  if(!connection)connection=new Promise<IDBDatabase>((resolve,reject)=>{
@@ -41,6 +42,7 @@ export async function savePhoto(photo:PhotoRecord){
  if(!photo.id||!Number.isSafeInteger(photo.capturedAt)||!PHOTO_LABELS.includes(photo.label))throw new Error('Los datos de la captura no son válidos.');
  if(!(photo.image instanceof Blob)||photo.image.type!=='image/jpeg'||photo.image.size===0||photo.image.size>MAX_PHOTO_BYTES)throw new Error('La foto debe ser JPEG y pesar menos de 5 MB.');
  if(photo.reading)Measurement.parse(photo.reading);
+ if(photo.health)PlantHealthSchema.parse(photo.health);
  if(photo.capture){
   PlantDetectionSchema.parse(photo.capture.detector);
   if(!CAPTURE_TRIGGERS.includes(photo.capture.trigger)||!Number.isFinite(photo.capture.motionScore)||photo.capture.motionScore<0||photo.capture.motionScore>1)throw new Error('El evento de captura no es válido.');
@@ -70,6 +72,10 @@ export async function deletePhoto(id:string){
 export async function savePhotoPrediction(id:string,result:VisionResult){
  const vision=VisionResultSchema.parse(result);
  await updatePhoto(id,photo=>({...photo,vision}),'No se pudo guardar el resultado del modelo.');
+}
+export async function savePhotoHealth(id:string,result:PlantHealth){
+ const health=PlantHealthSchema.parse(result);
+ await updatePhoto(id,photo=>({...photo,health}),'No se pudo guardar la evaluación visual general.');
 }
 async function updatePhoto(id:string,update:(photo:PhotoRecord)=>PhotoRecord,failure:string){
  const d=await db();

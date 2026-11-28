@@ -3,6 +3,7 @@ import test from 'node:test';
 import { strFromU8, unzipSync } from 'fflate';
 import { createPhotoDatasetArchive, type PhotoRecord } from '../lib/photo-dataset.ts';
 import { rankVisionLogits, VISION_LABELS } from '../lib/vision-result.ts';
+import { assessPlantHealth, HEALTH_LABELS, HEALTH_SOURCE, HEALTH_REVISION, HealthPrototypesSchema } from '../lib/plant-health.ts';
 
 const reading = {
   v: 2 as const, boot: 'abcdef01', seq: 4, up: 8000, ts: 1791870000000,
@@ -96,4 +97,23 @@ test('exports the humidity snapshot and both event IDs for simultaneous alerts',
   assert.match(manifest, /"19","90"/);
   assert.match(manifest, /"humedad-alta"/);
   assert.match(manifest, /"abcdef01:4:temperature","abcdef01:4:humidity"/);
+});
+
+test('exports the general visual assessment independently from Swin and the human label', async () => {
+  const prototypes = HealthPrototypesSchema.parse({
+    source: HEALTH_SOURCE, revision: HEALTH_REVISION, prototypeVersion: 1,
+    prototypes: HEALTH_LABELS.map((label, index) => ({ label, embedding: Array.from({ length: 512 }, (_, i) => i === index ? 1 : 0) })),
+  });
+  const health = assessPlantHealth(prototypes.prototypes[2].embedding, prototypes, 10);
+  const photo: PhotoRecord = {
+    id: 'general-health', label: 'sana', capturedAt: reading.ts,
+    image: new Blob(['fixture'], { type: 'image/jpeg' }), reading, health,
+    vision: rankVisionLogits(VISION_LABELS.map((_, index) => index === 14 ? 10 : 0), 20),
+  };
+  const manifest = strFromU8(unzipSync(await createPhotoDatasetArchive([photo]))['manifest.csv']);
+  assert.match(manifest, /estado_visual_general,evaluacion_visual_json/);
+  assert.match(manifest, /"deterioro-visible"/);
+  assert.ok(manifest.includes(`"${JSON.stringify(health).replaceAll('"', '""')}"`));
+  assert.match(manifest, /"Tomato_healthy"/);
+  assert.equal(photo.label, 'sana');
 });

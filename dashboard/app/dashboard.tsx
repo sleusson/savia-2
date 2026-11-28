@@ -9,6 +9,7 @@ import MotionTelemetry from './motion-telemetry';
 import EnvironmentInference from './environment-inference';
 import { visionVentilationDecision } from '../lib/vision-ventilation';
 import type { VisionResult } from '../lib/vision-result';
+import type { PlantHealth } from '../lib/plant-health';
 import { TemperatureAlertMonitor, HumidityAlertMonitor, isRecentTemperatureReading, isRecentHumidityReading, temperatureAlertMessage, humidityAlertMessage, type TemperatureAlert, type HumidityAlert } from '../lib/temperature-alert';
 import { readRecords, saveRecords } from '../lib/browser-records';
 import { Thermometer, Droplets, Fan, Radio, Download, RotateCcw, Activity, Wifi, WifiOff, Check, ArrowUpRight, Database, FlaskConical, CircleAlert, ArrowRight, Power, HelpCircle, X, ShieldCheck, SlidersHorizontal, Sprout, ChevronRight, LoaderCircle, CheckCircle2 } from 'lucide-react';
@@ -105,10 +106,10 @@ export default function Dashboard(){
   log('Orden enviada',op==='CUT'?'Prueba de pérdida de Wi-Fi durante 20 segundos.':`Solicitud de ${op==='ON'?'encendido':op==='OFF'?'apagado':'modo automático'}.`,'info',`${id}:sent`);
   return true;
  }
- function onVisionPrediction(vision:VisionResult){
+ function onVisionPrediction(vision:VisionResult,health:PlantHealth){
   const decision=visionVentilationDecision(vision,currentRef.current,{
    connected:client.current?.connected===true,lastLive:lastLiveRef.current,now:Date.now(),pending:pendingRef.current!==null,
-  });
+  },health);
   if(decision.action==='none')return decision.message;
   if(decision.action==='blocked'){log('Visión',decision.message,'warn');return decision.message;}
   if(!command('ON')){const message='No se pudo solicitar ventilación por visión: la conexión o la orden pendiente cambió.';log('Visión',message,'warn');return message;}
