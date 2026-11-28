@@ -2,6 +2,7 @@ import { VisionResultSchema, type VisionResult } from './vision-result';
 import type { z } from 'zod';
 import { PLANT_DETECTOR_SIZE, PlantDetectionSchema, selectPlantCrop, type PlantCrop, type PlantDetection } from './plant-detection';
 import { PlantHealthSchema, type PlantHealth } from './plant-health';
+import { loadPhotoImage } from './photo-image';
 
 export class LocalVisionClassifier {
   private worker: Worker | null = null;
@@ -67,7 +68,7 @@ export class LocalVisionClassifier {
   private analyzeImage(image: Blob, task: 'health'): Promise<PlantHealth>;
   private async analyzeImage(image: Blob, task: 'vision' | 'health', detection?: PlantDetection): Promise<VisionResult | PlantHealth> {
     const generation = this.generation;
-    const bitmap = await createImageBitmap(image);
+    const bitmap = await loadPhotoImage(image);
     if (generation !== this.generation) {
       bitmap.close();
       throw new Error('El análisis local fue interrumpido.');
@@ -82,11 +83,11 @@ export class LocalVisionClassifier {
     try {
       if (task === 'health') {
         const side = Math.min(bitmap.width, bitmap.height);
-        context.drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, 224, 224);
+        context.drawImage(bitmap.source, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, 224, 224);
       } else {
         if (!detection) throw new Error('Swin requiere una detección de planta para recortar la imagen.');
         crop = selectPlantCrop(detection, bitmap.width, bitmap.height);
-        context.drawImage(bitmap, crop.x, crop.y, crop.width, crop.height, 0, 0, 224, 224);
+        context.drawImage(bitmap.source, crop.x, crop.y, crop.width, crop.height, 0, 0, 224, 224);
       }
     } finally { bitmap.close(); }
     const rgba = context.getImageData(0, 0, 224, 224).data;
@@ -104,7 +105,7 @@ export class LocalVisionClassifier {
 
   async detectPhotoPlants(image: Blob): Promise<PlantDetection> {
     const generation = this.generation;
-    const bitmap = await createImageBitmap(image);
+    const bitmap = await loadPhotoImage(image);
     try {
       if (generation !== this.generation) throw new Error('La detección de plantas fue interrumpida.');
       const canvas = document.createElement('canvas');
@@ -112,7 +113,7 @@ export class LocalVisionClassifier {
       canvas.height = bitmap.height;
       const context = canvas.getContext('2d');
       if (!context) throw new Error('No se pudo preparar la foto para detectar plantas.');
-      context.drawImage(bitmap, 0, 0);
+      context.drawImage(bitmap.source, 0, 0);
       return this.detectPlants(canvas);
     } finally { bitmap.close(); }
   }

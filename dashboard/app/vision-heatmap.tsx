@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PhotoRecord } from '../lib/photo-dataset';
 import { visionLabelName } from '../lib/vision-result';
+import { loadPhotoImage } from '../lib/photo-image';
 
 export default function VisionHeatmap({ photo }: { photo: PhotoRecord }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -11,7 +12,7 @@ export default function VisionHeatmap({ photo }: { photo: PhotoRecord }) {
     let active = true;
     setError('');
     if (!heatmap || !crop) return;
-    createImageBitmap(photo.image).then(bitmap => {
+    loadPhotoImage(photo.image).then(bitmap => {
       try {
         if (!active) return;
         const canvas = canvasRef.current;
@@ -20,7 +21,7 @@ export default function VisionHeatmap({ photo }: { photo: PhotoRecord }) {
         if (bitmap.width !== crop.sourceWidth || bitmap.height !== crop.sourceHeight) throw new Error('La fotografía no coincide con las dimensiones del recorte analizado.');
         canvas.width = Math.min(crop.width, 640);
         canvas.height = Math.max(1, Math.round(crop.height * canvas.width / crop.width));
-        context.drawImage(bitmap, crop.x, crop.y, crop.width, crop.height, 0, 0, canvas.width, canvas.height);
+        context.drawImage(bitmap.source, crop.x, crop.y, crop.width, crop.height, 0, 0, canvas.width, canvas.height);
         if (!heatmap.values.some(value => value > 0)) return;
         const overlay = document.createElement('canvas');
         overlay.width = overlay.height = 7;

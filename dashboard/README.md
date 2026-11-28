@@ -37,6 +37,8 @@ Usa IndexedDB real e inyecta el rechazo de referencias Blob reutilizadas. Compru
 
 También se verificó **Analizar hoja** en la compilación de producción con inferencia real CLIP/Swin y el rechazo de Blob reutilizado inyectado: ambos resultados, recorte y matriz se guardaron y persistieron al recargar. El JPEG original conservó sus 21.492 bytes idénticos y el botón volvió a estar habilitado. Se retiró el fixture, sin activar webcam ni enviar órdenes.
 
+Si `createImageBitmap` no puede leer un Blob JPEG, la aplicación intenta decodificar la imagen con un elemento `Image` y una URL temporal, tanto para el análisis como para el mapa. Si ambas vías fallan, muestra el error en lugar de inventar resultados. La ruta alternativa se verificó con el error de `createImageBitmap` simulado y modelos reales; queda pendiente confirmar el caso en la instalación de Safari afectada. La prueba de decodificación aislada puede ejecutarse en el origen local de pruebas con `await (await import('/tests/photo-image.browser.ts')).verifyPhotoImageFallback()`.
+
 ### Captura automática y alertas térmicas
 
 Después de **Activar cámara**, marca **Captura automática solo con planta**. El modo no se conserva al recargar y no solicita permiso ni activa la cámara por su cuenta. Todas las fotos nuevas, manuales y automáticas, requieren una detección positiva de planta en maceta en el mismo fotograma que se guarda. Sin planta, movimiento y alertas no producen una foto; la captura manual muestra el motivo del rechazo.
