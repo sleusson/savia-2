@@ -95,13 +95,25 @@ está verificada, pero la sesión Wokwi v4 → dashboard todavía requiere una
 prueba en vivo.
 
 La sección **Captura local** del dashboard usa la cámara del portátil solo
-después de que la persona la activa y concede permiso. Cada foto requiere
-seleccionar **Se ve sana** o **Con síntomas visibles**. Se guarda localmente en
+después de que la persona la activa y concede permiso. Las fotos manuales permiten
+seleccionar **Se ve sana**, **Con síntomas visibles** o **Sin revisar**. Se guardan localmente en
 IndexedDB con la hora y la última lectura disponible del sensor; desde el mismo
 navegador se puede descargar, eliminar o exportar hasta 100 capturas en un ZIP
-con CSV. Cada foto se limita a 5 MB y la exportación a 50 MB. No se suben ni se
-clasifican imágenes automáticamente; las etiquetas son observaciones visuales,
-no diagnósticos.
+con CSV. Cada foto se limita a 5 MB y la exportación a 50 MB. No se suben imágenes;
+las etiquetas son observaciones visuales, no diagnósticos.
+
+El modo automático requiere activación adicional: SSD-MobileNet detecta plantas
+en maceta y una comparación de fotogramas detecta cambios visuales. Al aparecer
+una planta o detectar movimiento, guarda y analiza una foto **Sin revisar** con
+Swin y Grad-CAM. También alerta y registra temperatura **<20 °C o >60 °C**;
+con cámara y modo activos captura una foto por episodio térmico. Exactamente
+20 y 60 no disparan la alerta. Comparte el intervalo mínimo de 30 s y el límite
+de 100 fotos; pausa en pestañas ocultas y detiene el modo ante errores. No usa
+historial, mensajes retenidos o lecturas antiguas para disparar capturas térmicas.
+Las alertas requieren el dashboard abierto; no son nuevas alertas de AWS ni
+modifican los umbrales del firmware. Puedes revisar las etiquetas y exportar
+el disparador, la detección y el evento térmico junto con los datos originales.
+Consulta [funcionamiento, modelos y límites](../dashboard/README.md#captura-automática-y-alertas-térmicas).
 
 En cada captura guardada, **Analizar hoja** ejecuta localmente un Swin
 preentrenado, convertido a ONNX, sin enviar la imagen. Muestra tres clases,

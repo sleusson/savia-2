@@ -1,16 +1,19 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { Camera, CameraOff, Download, ShieldCheck, Trash2 } from 'lucide-react';
-import { deletePhoto, readPhotos, savePhoto, savePhotoPrediction } from '../lib/browser-records';
+import { deletePhoto, readPhotos, savePhoto, savePhotoPrediction, savePhotoLabel } from '../lib/browser-records';
 import { createPhotoDatasetArchive, PHOTO_LABELS, type PhotoLabel, type PhotoRecord } from '../lib/photo-dataset';
 import type { Reading } from '../lib/protocol';
 import { LocalVisionClassifier } from '../lib/local-vision';
 import { visionLabelName, VISION_SOURCE, VISION_SCORE_THRESHOLD, type VisionResult } from '../lib/vision-result';
 import VisionHeatmap from './vision-heatmap';
+import { AutomaticCaptureGate, MOTION_THRESHOLD, visualMotionScore } from '../lib/automatic-capture';
+import { isRecentTemperatureReading, type TemperatureAlert } from '../lib/temperature-alert';
 
 const labelNames: Record<PhotoLabel, string> = {
   sana: 'Se ve sana',
   'sintomas-visibles': 'Con síntomas visibles',
+  'sin-revisar': 'Sin revisar',
 };
 
 function cameraErrorMessage(error: unknown) {
@@ -35,12 +38,17 @@ function localStorageError(error: unknown) {
   return error instanceof Error ? error.message : 'No se pudo completar la operación local.';
 }
 
-export default function CameraSection({ reading, onPrediction }: { reading: Reading | null; onPrediction: (result: VisionResult) => string }) {
+export default function CameraSection({ reading, onPrediction, temperatureAlert }: { reading: Reading | null; onPrediction: (result: VisionResult) => string; temperatureAlert: TemperatureAlert | null }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const photoUrlRef = useRef('');
   const mountedRef = useRef(true);
   const classifierRef = useRef<LocalVisionClassifier | null>(null);
+  const detectorRef = useRef<LocalVisionClassifier | null>(null);
+  const automaticRef = useRef(false);
+  const operationRef = useRef(false);
+  const autoProcessingRef = useRef(false);
+  const captureGateRef = useRef(new AutomaticCaptureGate());
   const [starting, setStarting] = useState(false);
   const [streaming, setStreaming] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -54,13 +62,20 @@ export default function CameraSection({ reading, onPrediction }: { reading: Read
   const [selectedLabel, setSelectedLabel] = useState<PhotoLabel>('sana');
   const [analyzingId, setAnalyzingId] = useState<string | null>(null);
   const [analysisNotice, setAnalysisNotice] = useState('');
+  const [automatic, setAutomatic] = useState(false);
+  const [observing, setObserving] = useState(false);
+  const [autoNotice, setAutoNotice] = useState('');
+  const latestRef = useRef({ reading, onPrediction, photos, temperatureAlert });
+  latestRef.current = { reading, onPrediction, photos, temperatureAlert };
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      automaticRef.current = false;
       streamRef.current?.getTracks().forEach(track => track.stop());
       classifierRef.current?.dispose();
+      detectorRef.current?.dispose();
       if (photoUrlRef.current) URL.revokeObjectURL(photoUrlRef.current);
     };
   }, []);
@@ -90,6 +105,12 @@ export default function CameraSection({ reading, onPrediction }: { reading: Read
         return;
       }
       streamRef.current = stream;
+      stream.getVideoTracks().forEach(track => track.addEventListener('ended', () => {
+        if (mountedRef.current && streamRef.current === stream) {
+          stopCamera();
+          setError('La cámara dejó de transmitir. Vuelve a activarla para continuar.');
+        }
+      }, { once: true }));
       if (!videoRef.current) throw new Error('El reproductor de cámara no está disponible.');
       videoRef.current.srcObject = stream;
       await videoRef.current.play();
@@ -106,65 +127,70 @@ export default function CameraSection({ reading, onPrediction }: { reading: Read
   }
 
   function stopCamera() {
+    stopAutomatic();
     streamRef.current?.getTracks().forEach(track => track.stop());
     streamRef.current = null;
     if (videoRef.current) videoRef.current.srcObject = null;
     setStreaming(false);
   }
 
-  async function capturePhoto() {
-    if (!datasetReady) {
-      setDatasetError('Espera a que termine de cargar el almacenamiento local.');
-      return;
-    }
-    if (photos.length >= 100) {
-      setDatasetError('Se alcanzó el límite local de 100 fotos. Exporta y elimina capturas para continuar.');
-      return;
-    }
+  function stopAutomatic() {
+    automaticRef.current = false;
+    captureGateRef.current.resetScene();
+    detectorRef.current?.dispose();
+    if (autoProcessingRef.current) classifierRef.current?.dispose();
+    setAutomatic(false);
+    setAutoNotice('Captura automática desactivada.');
+  }
+
+  function cameraFrame() {
     const video = videoRef.current;
-    if (!video?.videoWidth || !video.videoHeight) {
-      setError('La vista previa aún no está lista. Espera un momento e inténtalo de nuevo.');
-      return;
-    }
+    if (!video?.videoWidth || !video.videoHeight || video.readyState < 2) throw new Error('La vista previa aún no está lista. Espera un momento e inténtalo de nuevo.');
     const canvas = document.createElement('canvas');
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
     const context = canvas.getContext('2d');
-    if (!context) {
-      setError('No se pudo preparar la imagen para la captura.');
-      return;
-    }
+    if (!context) throw new Error('No se pudo preparar la imagen para la captura.');
     context.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const photo = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9));
-    if (!photo) {
-      setError('No se pudo generar la fotografía. Vuelve a intentarlo.');
-      return;
-    }
-    const record: PhotoRecord = {
-      id: crypto.randomUUID(),
-      label: selectedLabel,
-      capturedAt: Date.now(),
-      image: photo,
-      reading,
-    };
+    return canvas;
+  }
+
+  async function saveFrame(canvas: HTMLCanvasElement, details: Pick<PhotoRecord, 'label' | 'capturedAt' | 'reading' | 'capture'>): Promise<PhotoRecord> {
+    if (!datasetReady) throw new Error('Espera a que termine de cargar el almacenamiento local.');
+    if (latestRef.current.photos.length >= 100) throw new Error('Se alcanzó el límite local de 100 fotos. Exporta y elimina capturas para continuar.');
     setSaving(true);
     setDatasetError('');
     try {
+      const photo = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+      if (!photo) throw new Error('No se pudo generar la fotografía. Vuelve a intentarlo.');
+      if (!mountedRef.current || (details.capture && !automaticRef.current)) throw new Error('La captura automática fue interrumpida.');
+      const record: PhotoRecord = { id: crypto.randomUUID(), image: photo, ...details };
       await savePhoto(record);
-      if (!mountedRef.current) return;
-      setPhotos(current => [record, ...current]);
-    } catch (saveError) {
-      setDatasetError(localStorageError(saveError));
-      return;
+      if (mountedRef.current) {
+        setPhotos(current => [record, ...current]);
+        if (photoUrlRef.current) URL.revokeObjectURL(photoUrlRef.current);
+        const url = URL.createObjectURL(photo);
+        photoUrlRef.current = url;
+        setPhotoUrl(url);
+        setCapturedAt(new Date(record.capturedAt).toLocaleString('es-CO'));
+        setError('');
+      }
+      return record;
     } finally {
       if (mountedRef.current) setSaving(false);
     }
-    if (photoUrlRef.current) URL.revokeObjectURL(photoUrlRef.current);
-    const url = URL.createObjectURL(photo);
-    photoUrlRef.current = url;
-    setPhotoUrl(url);
-    setCapturedAt(new Date(record.capturedAt).toLocaleString('es-CO'));
-    setError('');
+  }
+
+  async function capturePhoto() {
+    if (operationRef.current) { setDatasetError('Espera a que termine la operación de cámara actual.'); return; }
+    operationRef.current = true;
+    try {
+      await saveFrame(cameraFrame(), { label: selectedLabel, capturedAt: Date.now(), reading: latestRef.current.reading });
+    } catch (captureError) {
+      if (mountedRef.current) setDatasetError(localStorageError(captureError));
+    } finally {
+      operationRef.current = false;
+    }
   }
 
   async function exportDataset() {
@@ -207,23 +233,132 @@ export default function CameraSection({ reading, onPrediction }: { reading: Read
   }
 
   async function analyzePhoto(photo: PhotoRecord) {
+    if (operationRef.current) { setDatasetError('Espera a que termine la operación de cámara actual.'); return; }
+    operationRef.current = true;
+    try {
+      await processPhoto(photo, () => mountedRef.current, !photo.capture || photo.capture.detector.plants.length > 0);
+    } catch (analysisError) {
+      if (mountedRef.current) setDatasetError(localStorageError(analysisError));
+    } finally {
+      operationRef.current = false;
+    }
+  }
+
+  async function processPhoto(photo: PhotoRecord, active: () => boolean, allowVentilation: boolean) {
     setAnalyzingId(photo.id);
     setDatasetError('');
     setAnalysisNotice('');
     try {
       classifierRef.current ??= new LocalVisionClassifier();
       const vision = await classifierRef.current.analyze(photo.image);
+      if (!active()) return;
       await savePhotoPrediction(photo.id, vision);
       if (mountedRef.current) {
         setPhotos(current => current.map(item => item.id === photo.id ? { ...item, vision } : item));
-        setAnalysisNotice(onPrediction(vision));
+        if (active()) setAnalysisNotice(allowVentilation
+          ? latestRef.current.onPrediction(vision)
+          : 'Captura automática sin planta detectada: análisis orientativo, sin órdenes al ventilador.');
       }
-    } catch (analysisError) {
-      if (mountedRef.current) setDatasetError(localStorageError(analysisError));
     } finally {
       if (mountedRef.current) setAnalyzingId(null);
     }
   }
+
+  async function reviewPhoto(photo: PhotoRecord, label: PhotoLabel) {
+    setDatasetError('');
+    try {
+      await savePhotoLabel(photo.id, label);
+      if (mountedRef.current) setPhotos(current => current.map(item => item.id === photo.id ? { ...item, label } : item));
+    } catch (reviewError) {
+      if (mountedRef.current) setDatasetError(localStorageError(reviewError));
+    }
+  }
+
+  useEffect(() => {
+    if (!automatic || !streaming) return;
+    automaticRef.current = true;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let previous: Uint8Array | null = null;
+    const gate = captureGateRef.current;
+    const sample = document.createElement('canvas');
+    sample.width = 32;
+    sample.height = 24;
+    const sampleContext = sample.getContext('2d', { willReadFrequently: true });
+
+    async function tick() {
+      if (!active || !automaticRef.current) return;
+      if (document.hidden || !videoRef.current || videoRef.current.readyState < 2 || operationRef.current) {
+        previous = null;
+        setAutoNotice(document.hidden ? 'Automático pausado: la pestaña está oculta.' : 'Esperando un fotograma disponible…');
+        timer = setTimeout(tick, 2000);
+        return;
+      }
+      operationRef.current = true;
+      autoProcessingRef.current = true;
+      setObserving(true);
+      try {
+        if (!sampleContext) throw new Error('No se pudo preparar la detección de movimiento.');
+        const frame = cameraFrame();
+        const capturedAt = Date.now();
+        const readingSnapshot = latestRef.current.reading;
+        const temperatureAtFrame = latestRef.current.temperatureAlert;
+        sampleContext.drawImage(frame, 0, 0, sample.width, sample.height);
+        const rgba = sampleContext.getImageData(0, 0, sample.width, sample.height).data;
+        const gray = new Uint8Array(sample.width * sample.height);
+        for (let index = 0; index < gray.length; index++) {
+          gray[index] = (77 * rgba[index * 4] + 150 * rgba[index * 4 + 1] + 29 * rgba[index * 4 + 2]) >> 8;
+        }
+        const motionScore = previous ? visualMotionScore(previous, gray) : 0;
+        previous = gray;
+        setAutoNotice('Detectando plantas localmente; la primera vez se descarga el detector (~9 MB).');
+        detectorRef.current ??= new LocalVisionClassifier();
+        const detector = await detectorRef.current.detectPlants(frame);
+        const canAct = () => active && automaticRef.current && mountedRef.current && !document.hidden;
+        if (!canAct()) return;
+        const thermal = temperatureAtFrame && latestRef.current.temperatureAlert?.id === temperatureAtFrame.id &&
+          isRecentTemperatureReading(temperatureAtFrame.reading, Date.now()) ? temperatureAtFrame : null;
+        const captureClock = performance.now();
+        const trigger = gate.observe(detector.plants.length > 0, motionScore >= MOTION_THRESHOLD, captureClock, thermal);
+        setAutoNotice(detector.plants.length
+          ? `Planta en maceta detectada (${(detector.plants[0].score * 100).toFixed(1)} %). Máximo una foto cada 30 segundos.`
+          : 'Observando: sin planta en maceta detectada. Captura si aparece una o hay movimiento significativo.');
+        if (trigger) {
+          setAutoNotice(`Captura automática por ${trigger}; guardando y analizando…`);
+          const photo = await saveFrame(frame, {
+            label: 'sin-revisar', capturedAt,
+            reading: trigger.startsWith('temperatura-') && thermal ? thermal.reading : readingSnapshot,
+            capture: { trigger, motionScore, detector, ...(thermal ? { temperatureEventId: thermal.id } : {}) },
+          });
+          gate.recordCapture(detector.plants.length > 0, captureClock, thermal);
+          if (canAct()) await processPhoto(photo, canAct, detector.plants.length > 0);
+          if (canAct()) {
+            if (latestRef.current.photos.length >= 100) throw new Error('Se alcanzó el límite local de 100 fotos. Exporta y elimina capturas para continuar.');
+            setAutoNotice(`Foto por ${trigger} guardada como «Sin revisar». Esperando el próximo evento; intervalo mínimo de 30 segundos.`);
+          }
+        }
+      } catch (autoError) {
+        if (active && automaticRef.current && mountedRef.current) {
+          setDatasetError(localStorageError(autoError));
+          stopAutomatic();
+          setAutoNotice('Automático detenido por un error. Revisa el aviso antes de volver a activarlo.');
+        }
+      } finally {
+        operationRef.current = false;
+        autoProcessingRef.current = false;
+        if (mountedRef.current) setObserving(false);
+        if (active && automaticRef.current) timer = setTimeout(tick, 2000);
+      }
+    }
+    void tick();
+    return () => {
+      active = false;
+      automaticRef.current = false;
+      clearTimeout(timer);
+      detectorRef.current?.dispose();
+      if (autoProcessingRef.current) classifierRef.current?.dispose();
+    };
+  }, [automatic, streaming]);
 
   return (
     <section className="camera-section" aria-labelledby="camera-title">
@@ -241,7 +376,7 @@ export default function CameraSection({ reading, onPrediction }: { reading: Read
           {!streaming && <div className="camera-placeholder"><CameraOff size={28}/><span>La cámara está apagada</span></div>}
         </div>
         <div className="camera-controls">
-          <fieldset className="camera-labels" disabled={saving}>
+          <fieldset className="camera-labels" disabled={saving || automatic}>
             <legend>Etiqueta visual de esta captura</legend>
             {PHOTO_LABELS.map(label => (
               <label key={label}>
@@ -256,15 +391,33 @@ export default function CameraSection({ reading, onPrediction }: { reading: Read
                   <Camera size={17}/>{starting ? 'Solicitando permiso…' : 'Activar cámara'}
                 </button>
               : <>
-                  <button className="button lime" onClick={capturePhoto} disabled={!datasetReady || saving || photos.length >= 100}><Camera size={17}/>{saving ? 'Guardando…' : 'Capturar y guardar'}</button>
+                  <button className="button lime" onClick={capturePhoto} disabled={automatic || observing || analyzingId !== null || !datasetReady || saving || photos.length >= 100}><Camera size={17}/>{saving ? 'Guardando…' : 'Capturar y guardar'}</button>
                   <button className="button secondary" onClick={stopCamera}><CameraOff size={16}/>Apagar</button>
                 </>}
             {photoUrl && <a className="button secondary" href={photoUrl} download="fitolens-captura.jpg"><Download size={16}/>Descargar foto</a>}
           </div>
+          <fieldset className="camera-labels">
+            <legend>Captura y análisis automáticos</legend>
+            <label>
+              <input type="checkbox" checked={automatic}
+                disabled={!automatic && (!streaming || !datasetReady || saving || observing || analyzingId !== null || photos.length >= 100)}
+                onChange={event => {
+                  if (!event.target.checked) { stopAutomatic(); return; }
+                  if (operationRef.current) { setDatasetError('Espera a que termine la operación de cámara actual.'); return; }
+                  setDatasetError('');
+                  automaticRef.current = true;
+                  setAutomatic(true);
+                }}/>
+              Detectar planta, movimiento o temperatura extrema
+            </label>
+            <p className="camera-note">Al aparecer una planta, detectar movimiento o recibir temperatura &lt;20 °C o &gt;60 °C, guarda una foto «Sin revisar», la analiza y genera Grad-CAM. Una foto por episodio térmico; máximo una cada 30 s y un solo análisis a la vez. Se pausa al ocultar esta pestaña y se detiene al apagar la cámara, ante un error o al llenar las 100 fotos.</p>
+          </fieldset>
+          {autoNotice && <p className="camera-note" role="status">{autoNotice}</p>}
+          {temperatureAlert && (!streaming || !automatic) && <p className="camera-error" role="status">Hay una alerta térmica. Para capturar y analizar una foto, activa la cámara y marca el modo automático. No se activa la webcam sin tu permiso.</p>}
           {error && <p className="camera-error" role="alert">{error}</p>}
           {photoUrl
             ? <div className="camera-captured"><img src={photoUrl} alt={`Captura tomada el ${capturedAt}`}/><span>Capturada {capturedAt}</span></div>
-            : <p className="camera-note">Al activarla, tu navegador pedirá permiso. La imagen no se sube ni se clasifica automáticamente.</p>}
+            : <p className="camera-note">Al activarla, tu navegador pedirá permiso. No se suben imágenes. El modo automático requiere marcar la casilla; no se activa al recargar.</p>}
         </div>
       </div>
       <div className="photo-dataset">
@@ -281,6 +434,15 @@ export default function CameraSection({ reading, onPrediction }: { reading: Read
           ? <ul className="photo-list">{photos.map(photo => (
               <li key={photo.id}>
                 <div><strong>{labelNames[photo.label]}</strong><span>{new Date(photo.capturedAt).toLocaleString('es-CO')}</span>
+                  {photo.capture && <small>Automática por {photo.capture.trigger} · {photo.capture.detector.plants.length ? 'planta en maceta detectada' : 'sin planta detectada'}</small>}
+                  <label className="photo-review">Revisar etiqueta
+                    <select value={photo.label} onChange={event => {
+                      const label = PHOTO_LABELS.find(value => value === event.target.value);
+                      if (label) void reviewPhoto(photo, label);
+                    }}>
+                      {PHOTO_LABELS.map(label => <option key={label} value={label}>{labelNames[label]}</option>)}
+                    </select>
+                  </label>
                   <small>{photo.reading
                     ? `Lectura #${photo.reading.seq} · ${photo.reading.temperature?.toFixed(1) ?? '—'} °C · ${photo.reading.humidity?.toFixed(1) ?? '—'} % HR`
                     : 'Sin lectura ambiental asociada'}</small>
@@ -291,15 +453,16 @@ export default function CameraSection({ reading, onPrediction }: { reading: Read
                     <VisionHeatmap photo={photo}/>
                   </div>}
                 </div>
-                <button className="button secondary analyze-photo" disabled={analyzingId !== null} onClick={() => analyzePhoto(photo)}>{analyzingId === photo.id ? 'Analizando…' : 'Analizar hoja'}</button>
+                <button className="button secondary analyze-photo" disabled={automatic || observing || saving || analyzingId !== null} onClick={() => analyzePhoto(photo)}>{analyzingId === photo.id ? 'Analizando…' : 'Analizar hoja'}</button>
                 <button className="icon-button" aria-label={`Descargar foto ${labelNames[photo.label]}`} onClick={() => downloadPhoto(photo)}><Download size={15}/></button>
                 <button className="icon-button" disabled={analyzingId === photo.id} aria-label={`Eliminar foto ${labelNames[photo.label]}`} onClick={() => removePhoto(photo)}><Trash2 size={15}/></button>
               </li>
             ))}</ul>
-          : <p className="camera-note">Aún no hay fotos. Cada captura requiere una etiqueta elegida por ti; no se envía al servidor.</p>}
+          : <p className="camera-note">Aún no hay fotos. Las automáticas quedan «Sin revisar»; puedes etiquetarlas después. No se envían al servidor.</p>}
         <small className="dataset-disclaimer">“Sana” y “síntomas visibles” son etiquetas visuales, no un diagnóstico. Revisa las fotos antes de usarlas para entrenar un modelo.</small>
         <small className="dataset-disclaimer">Regla experimental Wokwi: una nueva clase de tomate no saludable con puntuación ≥70 % solicita encender durante 3 minutos, solo con telemetría reciente y simulation=true. Una clase saludable, incierta o ajena al tomate no envía órdenes. No se reintenta al recargar ni se controla hardware físico. Ventilar no constituye un tratamiento de la enfermedad.</small>
         <small className="dataset-disclaimer">Visión: <a href={`https://huggingface.co/${VISION_SOURCE}`} target="_blank" rel="noreferrer">Swin preentrenado · Apache-2.0</a>. Muestra tres puntuaciones relativas del modelo, no probabilidades verificadas de enfermedad. Usa una hoja de tomate centrada y con buena luz; no detecta automáticamente imágenes ajenas a sus clases. No está validado para este cultivo ni sustituye una evaluación experta.</small>
+        <small className="dataset-disclaimer">Presencia: SSD-MobileNet preentrenado en COCO, categoría «planta en maceta», umbral 50 %. No identifica hojas sueltas, especies ni enfermedades de forma fiable. Movimiento significa cambio visual entre fotogramas, no lectura del MPU6050; mover la cámara también puede disparar una captura. Una captura por movimiento sin planta detectada se analiza, pero nunca solicita ventilación.</small>
       </div>
     </section>
   );

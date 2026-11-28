@@ -9,6 +9,7 @@ import MotionTelemetry from './motion-telemetry';
 import EnvironmentInference from './environment-inference';
 import { visionVentilationDecision } from '../lib/vision-ventilation';
 import type { VisionResult } from '../lib/vision-result';
+import { TemperatureAlertMonitor, isRecentTemperatureReading, temperatureAlertMessage, type TemperatureAlert } from '../lib/temperature-alert';
 import { readRecords, saveRecords } from '../lib/browser-records';
 import { Thermometer, Droplets, Fan, Radio, Download, RotateCcw, Activity, Wifi, WifiOff, Check, ArrowUpRight, Database, FlaskConical, CircleAlert, ArrowRight, Power, HelpCircle, X, ShieldCheck, SlidersHorizontal, Sprout, ChevronRight, LoaderCircle, CheckCircle2 } from 'lucide-react';
 import { BROKER, TOPIC, WOKWI, Measurement, isFresh, makeCommand, mergeReadings, normalizeTimestamp, type Reading, type LogEvent } from '../lib/protocol';
@@ -21,6 +22,7 @@ const reasons:Record<string,string>={inicio:'Inicio del dispositivo',lectura:'Le
 export default function Dashboard(){
  const [connected,setConnected]=useState(false),[lastLive,setLastLive]=useState(0),[now,setNow]=useState(()=>Date.now());
  const [current,setCurrent]=useState<Reading|null>(null),[readings,setReadings]=useState<Reading[]>([]),[events,setEvents]=useState<LogEvent[]>([]);
+ const [temperatureAlert,setTemperatureAlert]=useState<TemperatureAlert|null>(null);
  const [hours,setHours]=useState(1),[total,setTotal]=useState(0),[stored,setStored]=useState(false),[storageError,setStorageError]=useState('');
  const [notice,setNotice]=useState('Conectando con el invernadero…'),[pending,setPending]=useState<string|null>(null),[queueSize,setQueueSize]=useState(0),[recovered,setRecovered]=useState(0);
  const client=useRef<MqttClient|null>(null),currentRef=useRef<Reading|null>(null),lastLiveRef=useRef(0),pendingRef=useRef<{id:string,op:string,at:number}|null>(null);
@@ -30,6 +32,7 @@ export default function Dashboard(){
  const guideRef=useRef<HTMLDialogElement>(null);
  useEffect(()=>{if(guideOpen)guideRef.current?.showModal();else guideRef.current?.close();},[guideOpen]);
  const fresh=isFresh(connected,lastLive,now);
+ const liveTemperatureAlert=fresh&&temperatureAlert&&isRecentTemperatureReading(temperatureAlert.reading,Date.now())?temperatureAlert:null;
  const visible=useMemo(()=>readings.filter(r=>r.ts>=now-hours*3600000),[readings,hours,now]);
  const log=(kind:string,detail:string,level:LogEvent['level']='info',id?:string,at?:number)=>{
    const e={id:id??crypto.randomUUID(),at:at??Date.now(),kind,detail,level};
@@ -49,7 +52,7 @@ export default function Dashboard(){
  }
  // loadHistory updates state only after its network request settles.
  // eslint-disable-next-line react-hooks/set-state-in-effect
- useEffect(()=>{active.current=true;loadHistory(24);let closed=false;const alarmStates=new Map<string,{seq:number;alarm:string}>();
+ useEffect(()=>{active.current=true;loadHistory(24);let closed=false;const alarmStates=new Map<string,{seq:number;alarm:string}>();const temperatureMonitor=new TemperatureAlertMonitor();
   const receive=(raw:unknown,history=false,retained=false)=>{
    const parsed=Measurement.safeParse(raw);if(!parsed.success)return;let r=parsed.data;
    // For the initial readings before NTP, identify reception time explicitly.
@@ -57,6 +60,12 @@ export default function Dashboard(){
    const key=r.boot+':'+r.seq;
    if(!history){setCurrent(r);currentRef.current=r;if(!retained){const t=Date.now();setLastLive(t);lastLiveRef.current=t;}
     if(!retained && syncedBoot.current!==r.boot){syncedBoot.current=r.boot;setNotice('Recibiendo mediciones del ESP32. Controles disponibles.');client.current?.publish(`${TOPIC}/command`,JSON.stringify({op:'SYNC',boot:r.boot}),{qos:0,retain:false});}}
+   if(!history&&!retained){
+    if(isRecentTemperatureReading(r,Date.now())||r.temperature===null){
+    const thermal=temperatureMonitor.observe(r);setTemperatureAlert(thermal.alert);
+    if(thermal.changed)log('Alerta',thermal.alert?temperatureAlertMessage(thermal.alert):'Temperatura recuperada dentro de 20–60 °C.',thermal.alert?'warn':'ok',thermal.alert?.id??`${key}:temperature`,r.ts);
+    }else setTemperatureAlert(null);
+   }
    if(received.has(key))return;received.add(key);sampleQueue.current.push(r);setReadings(old=>mergeReadings(old,[r]));setQueueSize(sampleQueue.current.length);
    if(r.reason!=='lectura')log('Dispositivo',reasons[r.reason]??r.reason,r.reason==='desconexion'?'warn':'info',`${key}:event`,r.ts);
    const previous=alarmStates.get(r.boot);if(!previous||r.seq>previous.seq){if(previous?.alarm!==r.alarm&&(previous||r.alarm!=='NORMAL'))log('Alerta',alarmName[r.alarm],r.alarm==='NORMAL'?'ok':'warn',`${key}:alarm`,r.ts);alarmStates.set(r.boot,{seq:r.seq,alarm:r.alarm});}
@@ -114,11 +123,12 @@ export default function Dashboard(){
    <section id="monitoreo" className="monitor-section"><div className="section-heading"><div><div className="eyebrow">CADA DATO CUENTA</div><h2>El pulso de tu invernadero<span>.</span></h2><p>Fuente: prototipo simulado en Wokwi · ESP32 + DHT22</p></div><div className={`connection-pill ${fresh?'online':'offline'}`}>{fresh?<span className="live-dot"/>:<WifiOff size={14}/>} {fresh?'En vivo':connected?'Esperando ESP32':'Conectando'}<span className="connection-age">{lastLive?`Hace ${Math.max(0,Math.floor((now-lastLive)/1000))} s`:''}</span></div></div>
    {!fresh&&<div className="banner"><CircleAlert size={19}/><span>{current?'Mostramos la última lectura conocida. Los controles se habilitan cuando el ESP32 vuelve a enviar datos.':'Abre Wokwi y pulsa ▶ para conectar tu invernadero. Las lecturas aparecerán aquí.'}</span><a href={WOKWI} target="_blank" rel="noreferrer">Abrir Wokwi <ArrowUpRight size={15}/></a></div>}
    {storageError&&<div className="banner error"><Database size={18}/>{storageError}</div>}
+   {liveTemperatureAlert&&<div className="banner error temperature-alert" role="alert"><Thermometer size={19}/><span>{temperatureAlertMessage(liveTemperatureAlert)} Se registra el evento y se solicita una foto con análisis cuando la cámara y el modo automático están activos. Una foto por episodio, respetando el intervalo de 30 s.</span><a href="#camera-title">Revisar cámara <ArrowRight size={15}/></a></div>}
    <div className="metrics"><article className="metric temperature"><div className="metric-top"><span className="metric-icon"><Thermometer size={21}/></span><span>Temperatura del aire</span><span className="sensor-tag">°C</span></div><div className="metric-middle"><div className="metric-value">{current?.temperature?.toFixed(1)??'—'}<small>°C</small></div><Sparkline data={readings} field="temperature" color="#bd683d"/></div><div className="metric-bottom"><span className={`reading-badge ${tempHigh?'warm':''}`}>{!current?'Esperando lectura':tempHigh?'Sobre el umbral de encendido':'Lectura ambiental'}</span><span>Ventila &gt;30 °C</span></div></article>
    <article className={`metric humidity ${alarm!=='NORMAL'?'has-alert':''}`}><div className="metric-top"><span className="metric-icon"><Droplets size={21}/></span><span>Humedad relativa</span><span className="sensor-tag">% HR</span></div><div className="metric-middle"><div className="metric-value">{current?.humidity?.toFixed(1)??'—'}<small>%</small></div><Sparkline data={readings} field="humidity" color="#6e8857"/></div><div className="metric-bottom"><span className={`reading-badge ${alarm!=='NORMAL'?'warm':''}`}>{current?alarmName[alarm]:'Esperando lectura'}</span><span>Referencia 50–85 %</span></div></article>
    <article className="metric actuator"><div className="metric-top"><span className="metric-icon"><Fan size={21} className={fresh&&current?.fan?'spinning':''}/></span><span>Ventilación</span><span className="sensor-tag">ACTUADOR</span></div><div className="metric-middle"><div className="metric-word">{current?(current.fan?'Encendida':'Apagada'):'Sin datos'}</div><span className={`fan-orbit ${fresh&&current?.fan?'running':''}`}><Fan size={30} className={fresh&&current?.fan?'spinning':''}/></span></div><div className="metric-bottom"><span className="reading-badge">{current?.mode==='MANUAL'?'Modo manual':'Modo automático'}</span><span>LED de demostración</span></div></article></div>
    <div className="control-card" id="control"><div className="control-heading"><div className="control-title"><SlidersHorizontal size={20}/><div><h3>Tú decides cómo cuidar.</h3><p>Elige automático o toma el control durante 3 minutos.</p></div></div><span className="control-hint"><ShieldCheck size={14}/>Confirmación del dispositivo</span></div><div className="control-options"><button aria-label="Automático" aria-pressed={current?.mode==='AUTO'} className={`control-option ${current?.mode==='AUTO'?'selected':''}`} onClick={()=>command('AUTO')} disabled={!fresh||!!pending}><span className="control-symbol"><RotateCcw size={22}/></span><span><strong>Automático</strong><small>Se ajusta a la temperatura</small></span><span className="option-check">{current?.mode==='AUTO'?<Check size={13}/>:null}</span></button><button aria-label="Encender" aria-pressed={current?.mode==='MANUAL'&&current.fan} className={`control-option ${current?.mode==='MANUAL'&&current.fan?'selected':''}`} onClick={()=>command('ON')} disabled={!fresh||!!pending}><span className="control-symbol"><Power size={22}/></span><span><strong>Encender</strong><small>Ventilación manual · 3 min</small></span><span className="option-check">{current?.mode==='MANUAL'&&current.fan?<Check size={13}/>:null}</span></button><button aria-label="Apagar" aria-pressed={current?.mode==='MANUAL'&&!current.fan} className={`control-option ${current?.mode==='MANUAL'&&!current.fan?'selected':''}`} onClick={()=>command('OFF')} disabled={!fresh||!!pending}><span className="control-symbol"><Power size={22}/></span><span><strong>Apagar</strong><small>Pausa manual · 3 min</small></span><span className="option-check">{current?.mode==='MANUAL'&&!current.fan?<Check size={13}/>:null}</span></button></div><div className="command-notice" role="status">{pending?<LoaderCircle size={15} className="spinning"/>:fresh?<CheckCircle2 size={15}/>:<WifiOff size={15}/>}<span>{notice}</span><small>Al perder conexión, el ESP32 vuelve a automático.</small></div></div></section>
-   <CameraSection reading={current} onPrediction={onVisionPrediction}/>
+   <CameraSection reading={current} onPrediction={onVisionPrediction} temperatureAlert={liveTemperatureAlert}/>
    <MotionTelemetry reading={current}/>
    <EnvironmentInference reading={current} readings={readings} fresh={fresh}/>
    <CloudTelemetry/>

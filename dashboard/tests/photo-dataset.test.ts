@@ -29,8 +29,8 @@ test('exports original JPEG bytes and the matching labeled sensor snapshot', asy
   assert.match(manifest, /9\.81/);
 });
 
-test('requires at least one labeled photo for export', async () => {
-  await assert.rejects(createPhotoDatasetArchive([]), /No hay fotos etiquetadas/);
+test('requires at least one photo for export', async () => {
+  await assert.rejects(createPhotoDatasetArchive([]), /No hay fotos para exportar/);
 });
 
 test('exports model inference separately from the human training label', async () => {
@@ -48,4 +48,36 @@ test('exports model inference separately from the human training label', async (
   assert.ok(manifest.includes(`"${JSON.stringify(vision.predictions).replaceAll('"', '""')}"`));
   assert.ok(manifest.includes(`"${JSON.stringify(vision.heatmap).replaceAll('"', '""')}"`));
   assert.equal(photo.label, 'sana');
+});
+
+test('exports unreviewed automatic captures without inventing a human label', async () => {
+  const photo: PhotoRecord = {
+    id: 'automatic', label: 'sin-revisar', capturedAt: reading.ts,
+    image: new Blob(['fixture'], { type: 'image/jpeg' }), reading,
+    capture: { trigger: 'movimiento', motionScore: 0.15, detector: {
+      source: 'onnx/models', revision: 'c5cae0f1942c8d7727372c7b1f6b485aa39e4421', inferenceMs: 15, plants: [],
+    } },
+  };
+  const files = unzipSync(await createPhotoDatasetArchive([photo]));
+  assert.ok(Object.keys(files).some(path => path.startsWith('sin-revisar/') && path.endsWith('.jpg')));
+  const manifest = strFromU8(files['manifest.csv']);
+  assert.match(manifest, /"sin-revisar"/);
+  assert.match(manifest, /"movimiento","0.15"/);
+  assert.ok(manifest.includes(`"${JSON.stringify(photo.capture?.detector).replaceAll('"', '""')}"`));
+  assert.doesNotMatch(manifest, /"sana"/);
+});
+
+test('exports the extreme sensor snapshot and thermal event associated with a photo', async () => {
+  const eventId = 'abcdef01:4:temperature';
+  const photo: PhotoRecord = {
+    id: 'thermal', label: 'sin-revisar', capturedAt: reading.ts,
+    image: new Blob(['fixture'], { type: 'image/jpeg' }), reading: { ...reading, temperature: 19 },
+    capture: { trigger: 'temperatura-baja', motionScore: 0, temperatureEventId: eventId, detector: {
+      source: 'onnx/models', revision: 'c5cae0f1942c8d7727372c7b1f6b485aa39e4421', inferenceMs: 15, plants: [],
+    } },
+  };
+  const manifest = strFromU8(unzipSync(await createPhotoDatasetArchive([photo]))['manifest.csv']);
+  assert.match(manifest, /"19","65"/);
+  assert.match(manifest, /"temperatura-baja"/);
+  assert.ok(manifest.includes(`"${eventId}"`));
 });

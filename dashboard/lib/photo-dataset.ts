@@ -1,8 +1,10 @@
 import { strToU8, zipSync } from 'fflate';
 import type { Reading } from './protocol';
 import type { VisionResult } from './vision-result';
+import type { PlantDetection } from './plant-detection';
+import type { CaptureTrigger } from './automatic-capture';
 
-export const PHOTO_LABELS = ['sana', 'sintomas-visibles'] as const;
+export const PHOTO_LABELS = ['sana', 'sintomas-visibles', 'sin-revisar'] as const;
 export type PhotoLabel = typeof PHOTO_LABELS[number];
 
 export type PhotoRecord = {
@@ -12,6 +14,7 @@ export type PhotoRecord = {
   image: Blob;
   reading: Reading | null;
   vision?: VisionResult;
+  capture?: { trigger: CaptureTrigger; motionScore: number; detector: PlantDetection; temperatureEventId?: string };
 };
 
 const MAX_DATASET_PHOTOS = 100;
@@ -27,7 +30,7 @@ function vectorCell(vector: Reading['acceleration']) {
 }
 
 export async function createPhotoDatasetArchive(photos: PhotoRecord[]) {
-  if (!photos.length) throw new Error('No hay fotos etiquetadas para exportar.');
+  if (!photos.length) throw new Error('No hay fotos para exportar.');
   if (photos.length > MAX_DATASET_PHOTOS) {
     throw new Error(`El archivo admite hasta ${MAX_DATASET_PHOTOS} fotos por exportación.`);
   }
@@ -37,7 +40,7 @@ export async function createPhotoDatasetArchive(photos: PhotoRecord[]) {
   }
 
   const rows = [
-    ['archivo', 'etiqueta', 'capturada_utc', 'sesion_sensor', 'secuencia_sensor', 'lectura_sensor_utc', 'temperatura_c', 'humedad_pct', 'modo', 'ventilador', 'alarma', 'mpu_disponible', 'aceleracion_m_s2_xyz', 'giroscopio_rad_s_xyz', 'prediccion_modelo', 'puntuacion_modelo', 'revision_modelo', 'fuente_modelo', 'analizada_utc', 'inferencia_ms', 'predicciones_top3_json', 'gradcam_json'],
+    ['archivo', 'etiqueta', 'capturada_utc', 'sesion_sensor', 'secuencia_sensor', 'lectura_sensor_utc', 'temperatura_c', 'humedad_pct', 'modo', 'ventilador', 'alarma', 'mpu_disponible', 'aceleracion_m_s2_xyz', 'giroscopio_rad_s_xyz', 'prediccion_modelo', 'puntuacion_modelo', 'revision_modelo', 'fuente_modelo', 'analizada_utc', 'inferencia_ms', 'predicciones_top3_json', 'gradcam_json', 'disparador', 'movimiento_visual', 'deteccion_planta_json', 'evento_temperatura'],
     ...photos.map((photo, index) => {
       const filename = `${photo.label}/${new Date(photo.capturedAt).toISOString().replaceAll(':', '-').replaceAll('.', '-')}_${index + 1}.jpg`;
       const reading = photo.reading;
@@ -64,6 +67,10 @@ export async function createPhotoDatasetArchive(photos: PhotoRecord[]) {
         photo.vision?.inferenceMs,
         photo.vision ? JSON.stringify(photo.vision.predictions) : '',
         photo.vision?.heatmap ? JSON.stringify(photo.vision.heatmap) : '',
+        photo.capture?.trigger ?? 'manual',
+        photo.capture?.motionScore,
+        photo.capture ? JSON.stringify(photo.capture.detector) : '',
+        photo.capture?.temperatureEventId,
       ].map(csvCell);
     }),
   ];

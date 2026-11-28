@@ -1,6 +1,9 @@
 import { Measurement, EventSchema, type Reading, type LogEvent } from './protocol';
-import { PHOTO_LABELS, type PhotoRecord } from './photo-dataset';
+import { PHOTO_LABELS, type PhotoLabel, type PhotoRecord } from './photo-dataset';
 import { VisionResultSchema, type VisionResult } from './vision-result';
+import { PlantDetectionSchema } from './plant-detection';
+import { CAPTURE_TRIGGERS } from './automatic-capture';
+import { temperatureBand } from './temperature-alert';
 let connection:Promise<IDBDatabase>|undefined;
 function db(){
  if(!connection)connection=new Promise<IDBDatabase>((resolve,reject)=>{
@@ -38,6 +41,11 @@ export async function savePhoto(photo:PhotoRecord){
  if(!photo.id||!Number.isSafeInteger(photo.capturedAt)||!PHOTO_LABELS.includes(photo.label))throw new Error('Los datos de la captura no son válidos.');
  if(!(photo.image instanceof Blob)||photo.image.type!=='image/jpeg'||photo.image.size===0||photo.image.size>MAX_PHOTO_BYTES)throw new Error('La foto debe ser JPEG y pesar menos de 5 MB.');
  if(photo.reading)Measurement.parse(photo.reading);
+ if(photo.capture){
+  PlantDetectionSchema.parse(photo.capture.detector);
+  if(!CAPTURE_TRIGGERS.includes(photo.capture.trigger)||!Number.isFinite(photo.capture.motionScore)||photo.capture.motionScore<0||photo.capture.motionScore>1)throw new Error('El evento de captura no es válido.');
+  if(photo.capture.trigger.startsWith('temperatura-')&&(!photo.capture.temperatureEventId||!photo.reading||`temperatura-${temperatureBand(photo.reading.temperature)}`!==photo.capture.trigger))throw new Error('La captura térmica requiere la lectura extrema y su evento.');
+ }
  const d=await db();
  await new Promise<void>((resolve,reject)=>{
   const tx=d.transaction('photos','readwrite');const store=tx.objectStore('photos');let limitExceeded=false;
@@ -59,12 +67,20 @@ export async function deletePhoto(id:string){
  tx.objectStore('photos').delete(id);await finished;
 }
 export async function savePhotoPrediction(id:string,result:VisionResult){
- const vision=VisionResultSchema.parse(result);const d=await db();
+ const vision=VisionResultSchema.parse(result);
+ await updatePhoto(id,photo=>({...photo,vision}),'No se pudo guardar el resultado del modelo.');
+}
+async function updatePhoto(id:string,update:(photo:PhotoRecord)=>PhotoRecord,failure:string){
+ const d=await db();
  await new Promise<void>((resolve,reject)=>{
   const tx=d.transaction('photos','readwrite');const store=tx.objectStore('photos');let missing=false;
   const request=store.get(id);
-  request.onsuccess=()=>{const photo:PhotoRecord|undefined=request.result;if(!photo){missing=true;tx.abort();return;}store.put({...photo,vision});};
+  request.onsuccess=()=>{const photo:PhotoRecord|undefined=request.result;if(!photo){missing=true;tx.abort();return;}store.put(update(photo));};
   tx.oncomplete=()=>resolve();
-  tx.onabort=()=>reject(missing?new Error('La foto ya no está guardada.'):tx.error??new Error('No se pudo guardar el resultado del modelo.'));
+  tx.onabort=()=>reject(missing?new Error('La foto ya no está guardada.'):tx.error??new Error(failure));
  });
+}
+export async function savePhotoLabel(id:string,label:PhotoLabel){
+ if(!PHOTO_LABELS.includes(label))throw new Error('La etiqueta de la foto no es válida.');
+ await updatePhoto(id,photo=>({...photo,label}),'No se pudo guardar la etiqueta.');
 }

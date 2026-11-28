@@ -1,0 +1,12 @@
+{
+  "source": "https://github.com/onnx/models",
+  "revision": "c5cae0f1942c8d7727372c7b1f6b485aa39e4421",
+  "upstreamPath": "validated/vision/object_detection_segmentation/ssd-mobilenetv1/model/ssd_mobilenet_v1_12-int8.onnx",
+  "file": "ssd-mobilenet-v1-int8.onnx",
+  "sha256": "2b79e6a7fb1ec6a33f332b9b10d82d9de4b7b49dcd26b5946921bb356895c954",
+  "licenses": "Repository Apache-2.0; model README declares MIT. Original LICENSE and UPSTREAM.md retained.",
+  "input": {"name": "inputs", "dtype": "uint8", "shape": [1, 300, 300, 3], "preprocessing": "RGB NHWC, values 0-255. Resize full frame to 300x300 without normalization."},
+  "outputs": ["detection_boxes", "detection_classes", "detection_scores", "num_detections"],
+  "plantClass": {"cocoId": 64, "name": "potted plant", "threshold": 0.5},
+  "limitations": "Detects the COCO potted plant category, not arbitrary vegetation, loose leaves, tomato identity or disease. Scores are not calibrated on FitoLens camera images."
+}

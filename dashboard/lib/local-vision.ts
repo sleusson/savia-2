@@ -1,11 +1,13 @@
 import { VisionResultSchema, type VisionResult } from './vision-result';
+import type { z } from 'zod';
+import { PLANT_DETECTOR_SIZE, PlantDetectionSchema, type PlantDetection } from './plant-detection';
 
 export class LocalVisionClassifier {
   private worker: Worker | null = null;
   private nextId = 0;
   private busy = false;
   private generation = 0;
-  private pending: { id: number; resolve: (result: VisionResult) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
+  private pending: { id: number; resolve: (result: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
 
   dispose(reason = 'El análisis local fue interrumpido.') {
     this.generation++;
@@ -29,9 +31,7 @@ export class LocalVisionClassifier {
       this.pending = null;
       clearTimeout(pending.timer);
       if ('ok' in message && message.ok === true && 'result' in message) {
-        const result = VisionResultSchema.safeParse(message.result);
-        if (result.success) pending.resolve(result.data);
-        else pending.reject(new Error('La respuesta del modelo local no es válida.'));
+        pending.resolve(message.result);
       } else {
         this.worker?.terminate();
         this.worker = null;
@@ -75,14 +75,44 @@ export class LocalVisionClassifier {
         pixels[channel * 224 * 224 + index] = (rgba[index * 4 + channel] / 255 - mean[channel]) / std[channel];
       }
     }
+    return this.request(pixels, 'vision', VisionResultSchema);
+  }
+
+  async detectPlants(frame: HTMLCanvasElement): Promise<PlantDetection> {
+    if (this.busy) throw new Error('Ya hay una imagen en análisis. Espera a que termine.');
+    this.busy = true;
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = PLANT_DETECTOR_SIZE;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('No se pudo preparar el fotograma para detectar plantas.');
+      context.drawImage(frame, 0, 0, canvas.width, canvas.height);
+      const rgba = context.getImageData(0, 0, canvas.width, canvas.height).data;
+      const pixels = new Uint8Array(3 * canvas.width * canvas.height);
+      for (let index = 0; index < canvas.width * canvas.height; index++) {
+        pixels.set(rgba.subarray(index * 4, index * 4 + 3), index * 3);
+      }
+      return await this.request(pixels, 'plant', PlantDetectionSchema);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private request<T>(pixels: Float32Array | Uint8Array, task: 'vision' | 'plant', schema: z.ZodType<T>): Promise<T> {
     const worker = this.getWorker();
     return new Promise((resolve, reject) => {
       const id = ++this.nextId;
       const timer = setTimeout(() => this.dispose('El modelo superó los dos minutos de espera. Vuelve a intentarlo.'), 120000);
-      this.pending = { id, resolve, reject, timer };
+      this.pending = { id, reject, timer, resolve: value => {
+        const result = schema.safeParse(value);
+        if (result.success) resolve(result.data);
+        else reject(new Error('La respuesta del modelo local no es válida.'));
+      } };
       worker.postMessage({
-        id, pixels,
-        modelUrl: new URL(`${import.meta.env.BASE_URL}models/plant-swin-40c6d98/plant-gradcam-int8.onnx`, document.baseURI).href,
+        id, pixels, task,
+        modelUrl: new URL(`${import.meta.env.BASE_URL}models/${task === 'plant'
+          ? 'plant-detector-c5cae0f/ssd-mobilenet-v1-int8.onnx'
+          : 'plant-swin-40c6d98/plant-gradcam-int8.onnx'}`, document.baseURI).href,
       }, [pixels.buffer]);
     });
   }
