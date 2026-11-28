@@ -33,16 +33,16 @@ export const VisionResultSchema = z.object({
 export type VisionResult = z.infer<typeof VisionResultSchema>;
 
 const displayNames: Record<string, string> = {
-  Tomato_Bacterial_spot: 'Tomate: mancha bacteriana',
-  Tomato_Early_blight: 'Tomate: tizón temprano',
-  Tomato_Late_blight: 'Tomate: tizón tardío',
-  Tomato_Leaf_Mold: 'Tomate: moho de la hoja',
-  Tomato_Septoria_leaf_spot: 'Tomate: mancha foliar por Septoria',
-  Tomato_Spider_mites_Two_spotted_spider_mite: 'Tomate: ácaros de dos manchas',
-  Tomato__Target_Spot: 'Tomate: mancha objetivo',
-  Tomato__Tomato_YellowLeaf__Curl_Virus: 'Tomate: virus del rizado amarillo',
-  Tomato__Tomato_mosaic_virus: 'Tomate: virus del mosaico',
-  Tomato_healthy: 'Tomate: clase saludable',
+  Tomato_Bacterial_spot: 'Pimientos: mancha bacteriana',
+  Tomato_Early_blight: 'Pimientos: tizón temprano',
+  Tomato_Late_blight: 'Pimientos: tizón tardío',
+  Tomato_Leaf_Mold: 'Pimientos: moho de la hoja',
+  Tomato_Septoria_leaf_spot: 'Pimientos: mancha foliar por Septoria',
+  Tomato_Spider_mites_Two_spotted_spider_mite: 'Pimientos: ácaros de dos manchas',
+  Tomato__Target_Spot: 'Pimientos: mancha objetivo',
+  Tomato__Tomato_YellowLeaf__Curl_Virus: 'Pimientos: virus del rizado amarillo',
+  Tomato__Tomato_mosaic_virus: 'Pimientos: virus del mosaico',
+  Tomato_healthy: 'Pimientos: clase saludable',
 };
 export function visionLabelName(label: string) {
   return displayNames[label] ?? label.replaceAll('_', ' ').replace(/\s+/g, ' ').trim();

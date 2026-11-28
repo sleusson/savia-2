@@ -11,7 +11,7 @@ export function visionVentilationDecision(
     return { action: 'none', message: 'Evaluación general saludable o incierta: no se solicita ventilación por visión. El control ambiental sigue intacto.' };
   }
   const prediction = vision.predictions[0];
-  if (!prediction.label.startsWith('Tomato')) return { action: 'none', message: 'Clase ajena al tomate: no se envía ninguna orden.' };
+  if (!prediction.label.startsWith('Tomato')) return { action: 'none', message: 'Clase ajena al Pimientos: no se envía ninguna orden.' };
   if (prediction.score < VISION_SCORE_THRESHOLD) return { action: 'none', message: 'Resultado incierto: no se envía ninguna orden.' };
   if (prediction.label === 'Tomato_healthy') return { action: 'none', message: 'Clase saludable: no se modifica la ventilación.' };
   if (connection.now < connection.lastLive || !isFresh(connection.connected, connection.lastLive, connection.now)) {

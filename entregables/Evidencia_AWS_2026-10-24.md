@@ -7,7 +7,7 @@
 
 ## Montaje examinado
 
-En [Wokwi](https://wokwi.com/projects/477744536654042113), un ESP32 lee un DHT22 que simula la temperatura y la humedad relativa del aire de un invernadero de tomates. El ESP32 publica telemetría por MQTT. En AWS Academy Learner Lab, un puente MQTT ejecutado en una VM Ubuntu entrega las lecturas a una aplicación Python, que valida los mensajes y los almacena en PostgreSQL RDS y CSV. Un LED representa la ventilación controlada localmente por el ESP32.
+En [Wokwi](https://wokwi.com/projects/477744536654042113), un ESP32 lee un DHT22 que simula la temperatura y la humedad relativa del aire de un invernadero de Pimientoss. El ESP32 publica telemetría por MQTT. En AWS Academy Learner Lab, un puente MQTT ejecutado en una VM Ubuntu entrega las lecturas a una aplicación Python, que valida los mensajes y los almacena en PostgreSQL RDS y CSV. Un LED representa la ventilación controlada localmente por el ESP32.
 
 La infraestructura descrita en [CloudFormation](../aws/savia-iot.yaml) incluye una VM en subred pública, dos subredes privadas para RDS, IP elástica y grupos de seguridad. No se expuso RDS a Internet; el puerto de PostgreSQL estaba permitido solo desde el grupo de la VM.
 

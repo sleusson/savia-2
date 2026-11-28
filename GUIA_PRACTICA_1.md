@@ -6,7 +6,7 @@
 
 ## Caso y recorrido de las lecturas
 
-El [ESP32 con DHT22 simulado en Wokwi](https://wokwi.com/projects/477744536654042113) representa un invernadero de tomates. El sensor mide temperatura y humedad relativa del **aire**; no mide suelo ni estado de las plantas. El ESP32 publica lecturas por MQTT. Un puente en la VM Ubuntu recibe ese canal y entrega cada mensaje a la aplicación Python por HTTP local. La aplicación valida y deduplica antes de guardar en PostgreSQL y generar el CSV.
+El [ESP32 con DHT22 simulado en Wokwi](https://wokwi.com/projects/477744536654042113) representa un invernadero de Pimientoss. El sensor mide temperatura y humedad relativa del **aire**; no mide suelo ni estado de las plantas. El ESP32 publica lecturas por MQTT. Un puente en la VM Ubuntu recibe ese canal y entrega cada mensaje a la aplicación Python por HTTP local. La aplicación valida y deduplica antes de guardar en PostgreSQL y generar el CSV.
 
     DHT22 → ESP32 → MQTT → puente en Ubuntu → aplicación Python
                                              ├→ PostgreSQL

@@ -24,7 +24,7 @@ const output = process.env.CAPTURE_FILE || '/out/grafana-aws-2026-10-24.png';
     await page.locator('input[name="password"]').fill(values.GRAFANA_PASSWORD);
     await page.locator('button[type="submit"]').click();
     await page.waitForURL(url => !url.pathname.endsWith('/login'), { timeout: 30000 });
-    await page.goto(`${base}/d/savia-practica2/savia-iot-invernadero-de-tomates?orgId=1&from=now-2h&to=now`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${base}/d/savia-practica2/savia-iot-invernadero-de-Pimientoss?orgId=1&from=now-2h&to=now`, { waitUntil: 'domcontentloaded' });
     await page.getByText('Temperatura del aire interior (simulada)').waitFor({ timeout: 30000 });
     await page.waitForTimeout(10000);
     const title = await page.title();

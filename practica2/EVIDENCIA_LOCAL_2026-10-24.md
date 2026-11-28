@@ -1,6 +1,6 @@
 # Práctica 2: verificación local del 24 de octubre de 2026
 
-**Proyecto:** Savia IoT, invernadero de tomates.
+**Proyecto:** Savia IoT, invernadero de Pimientoss.
 **Equipo:** Natalia Hernández Piedrahita, Sidney Leonardo Leusson Angulo, José Fernando Luque Cajiao y Jarvin David Alvarado Garcés.
 **Asignatura:** Inteligencia Artificial Aplicada a Internet de las Cosas.
 **Docente:** Jhorman Andrés Villanueva Vivas.
@@ -14,7 +14,7 @@ Se inició en Docker Desktop una pila de cuatro servicios: Mosquitto, colector P
 1. `docker compose ps` mostró los cuatro servicios en estado `Up`. Tras la revisión final, los tres puertos del computador quedaron limitados a `127.0.0.1`: Mosquitto 1883, InfluxDB 8086 y Grafana 3000.
 2. El cliente de prueba publicó dos mensajes autenticados en `invernadero1/telemetria` con identificador de arranque `PRACTICA2CHECK` y secuencias 1 y 2. El broker confirmó la publicación con QoS 1.
 3. El colector registró las lecturas en `readings.csv` y en su cola local SQLite, y confirmó su escritura en InfluxDB. La consulta de InfluxDB devolvió la temperatura y humedad esperadas, con las etiquetas de arranque y secuencia.
-4. La API de Grafana informó estado `ok`, reconoció la fuente `Savia InfluxDB` y el tablero `Savia IoT | Invernadero de tomates`. Una consulta del panel devolvió puntos de la serie de temperatura.
+4. La API de Grafana informó estado `ok`, reconoció la fuente `Savia InfluxDB` y el tablero `Savia IoT | Invernadero de Pimientoss`. Una consulta del panel devolvió puntos de la serie de temperatura.
 5. Grafana cargó la regla `savia-temp-alta`, el contacto MQTT `Savia MQTT` y la política de notificación. Tras superar 30 °C, la regla figuró como `firing` y `health ok`. Un suscriptor autenticado **recibió un mensaje de alerta** en `invernadero1/alertas`. Esto comprueba la notificación local, no una entrega por correo ni a un teléfono.
 6. Las pruebas unitarias del colector pasaron: validación de lecturas y deduplicación/reintento de la cola. No se guardaron contraseñas ni tokens en el repositorio.
 

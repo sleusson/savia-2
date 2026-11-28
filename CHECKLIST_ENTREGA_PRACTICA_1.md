@@ -7,7 +7,7 @@
 
 ## Caso de uso
 
-Savia IoT representa el monitoreo de un invernadero de tomates. Un ESP32 y un DHT22 simulados en [Wokwi](https://wokwi.com/projects/477744536654042113) generan lecturas de temperatura y humedad relativa del **aire**. El ESP32 conserva el control local de un LED que representa la ventilación: se activa por encima de 30 °C y se desactiva por debajo de 27 °C.
+Savia IoT representa el monitoreo de un invernadero de Pimientoss. Un ESP32 y un DHT22 simulados en [Wokwi](https://wokwi.com/projects/477744536654042113) generan lecturas de temperatura y humedad relativa del **aire**. El ESP32 conserva el control local de un LED que representa la ventilación: se activa por encima de 30 °C y se desactiva por debajo de 27 °C.
 
 ## Componentes desarrollados y comprobaciones
 

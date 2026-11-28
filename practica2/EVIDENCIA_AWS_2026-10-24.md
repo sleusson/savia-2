@@ -1,6 +1,6 @@
 # Práctica 2: verificación en AWS Academy — 24 de octubre de 2026
 
-**Proyecto:** Savia IoT, monitoreo y ventilación simulada de un invernadero de tomates.  
+**Proyecto:** Savia IoT, monitoreo y ventilación simulada de un invernadero de Pimientoss.  
 **Asignatura:** Inteligencia Artificial Aplicada a Internet de las Cosas.  
 **Docente:** Jhorman Andrés Villanueva Vivas.  
 **Equipo:** Natalia Hernández Piedrahita, Sidney Leonardo Leusson Angulo, José Fernando Luque Cajiao y Jarvin David Alvarado Garcés.

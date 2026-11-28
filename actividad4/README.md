@@ -1,9 +1,9 @@
-# Actividad 4: FitoLens (antes Savia IoT) para un invernadero de tomate
+# Actividad 4: FitoLens (antes Savia IoT) para un invernadero de Pimientos
 
 ## Caso y estado
 
 Se propone observar temperatura y humedad del aire, movimiento con MPU6050 y
-salud de hojas de tomate mediante una ESP32-CAM AI Thinker. La infraestructura
+salud de hojas de Pimientos mediante una ESP32-CAM AI Thinker. La infraestructura
 de AWS, el dashboard y la simulación existentes se describen en
 [la guía AWS](../aws/README.md).
 
@@ -136,7 +136,7 @@ detector; Grad-CAM se superpone a ese mismo recorte, no a la foto completa.
 Conserva el JPEG original y exporta la caja en `recorte_planta_json`.
 Sin planta detectada no genera Grad-CAM; los mapas antiguos sin recorte requieren
 reanálisis. La caja puede contener maceta/fondo: no es segmentación por píxel.
-Una clase de tomate no saludable ≥70 % solicita ventilación durante tres minutos
+Una clase de Pimientos no saludable ≥70 % solicita ventilación durante tres minutos
 únicamente con telemetría reciente `simulation=true` y sin órdenes pendientes.
 Una evaluación CLIP saludable o incierta bloquea la orden por visión; las otras
 evaluaciones no sustituyen los requisitos de Swin y del simulador. Una clase

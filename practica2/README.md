@@ -4,7 +4,7 @@
 **Docente:** Jhorman Andrés Villanueva Vivas
 **Equipo:** Natalia Hernández Piedrahita, Sidney Leonardo Leusson Angulo, José Fernando Luque Cajiao y Jarvin David Alvarado Garcés
 
-Esta carpeta prepara una **segunda implementación** para el mismo caso del invernadero de tomates. La [Práctica 1](../README.md) y su Wokwi público se conservan. Aquí el ESP32 simulado usa un broker Mosquitto propio con autenticación; un colector valida cada mensaje, lo deja en CSV y lo escribe en InfluxDB. Grafana lee InfluxDB. Los datos son del simulador, no de un cultivo real.
+Esta carpeta prepara una **segunda implementación** para el mismo caso del invernadero de Pimientoss. La [Práctica 1](../README.md) y su Wokwi público se conservan. Aquí el ESP32 simulado usa un broker Mosquitto propio con autenticación; un colector valida cada mensaje, lo deja en CSV y lo escribe en InfluxDB. Grafana lee InfluxDB. Los datos son del simulador, no de un cultivo real.
 
 ```mermaid
 flowchart LR
@@ -40,7 +40,7 @@ aws ssm start-session --target ID_DE_INSTANCIA \
   --parameters '{"portNumber":["3000"],"localPortNumber":["3000"]}'
 ```
 
-Luego abrir `http://127.0.0.1:3000` en ese computador. El tablero **Savia IoT | Invernadero de tomates** queda aprovisionado; sus cuatro paneles muestran temperatura y humedad del aire interior simulado. En la prueba local, InfluxDB queda en `127.0.0.1:8086`; en AWS, su dirección privada es `10.42.2.106:8086` y no admite conexiones públicas. La clave de Grafana se consulta en el `.env` privado del servidor. Quienes solo tengan el enlace del repositorio no obtienen acceso al panel privado de AWS.
+Luego abrir `http://127.0.0.1:3000` en ese computador. El tablero **Savia IoT | Invernadero de Pimientoss** queda aprovisionado; sus cuatro paneles muestran temperatura y humedad del aire interior simulado. En la prueba local, InfluxDB queda en `127.0.0.1:8086`; en AWS, su dirección privada es `10.42.2.106:8086` y no admite conexiones públicas. La clave de Grafana se consulta en el `.env` privado del servidor. Quienes solo tengan el enlace del repositorio no obtienen acceso al panel privado de AWS.
 
 ## Configurar el ESP32 de la Práctica 2
 

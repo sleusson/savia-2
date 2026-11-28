@@ -96,7 +96,7 @@ Las versiones siguientes proceden de los manifiestos y de la configuración del 
 | Inferencia | ONNX Runtime Web | `1.22.0`, WASM, un hilo | Ejecución local en Web Worker. |
 | Detección de presencia | SSD-MobileNet v1 | COCO, categoría planta en maceta | Autorizar capturas; no clasifica salud vegetal. |
 | Evaluación visual general | CLIP ViT-B/32 | Pesos uint8 y prototipos de texto, versión 1 | Comparación zero-shot con abstención, sin diagnóstico universal validado. |
-| Análisis especializado | Swin Tiny | 15 clases de tomate, papa y pimiento | Clasificación especializada y Grad-CAM 7×7. |
+| Análisis especializado | Swin Tiny | 15 clases de Pimientos, papa y pimiento | Clasificación especializada y Grad-CAM 7×7. |
 | Evaluación de resultados | TypeScript y Zod | Referencias manuales y esquema de informe 1 | Matriz 3×4, métricas, soporte y exclusiones. |
 | Exportación | fflate | `^0.8.3` | Archivo ZIP con JPEG originales, manifiesto CSV e informe JSON. |
 | Persistencia local | IndexedDB y localStorage | APIs del navegador | Fotografías, predicciones, referencias, lecturas, eventos y calibración. |
@@ -349,9 +349,9 @@ Proceso implementado:
 
 La caja puede incluir maceta y fondo; no es segmentación por píxel ni recorte automático de una hoja. Los mapas históricos sin metadatos de recorte se ocultan y requieren reanálisis. Nunca se usa la imagen completa como alternativa si no se detecta una planta. CLIP conserva su preprocesamiento central independiente; sus resultados y métricas no se alteran por este ajuste.
 
-El modelo tiene **15 clases: 10 de tomate, 3 de papa y 2 de pimiento**. Incluye hojas saludables y ciertas enfermedades/plagas. Para tomate cubre mancha bacteriana, tizón temprano y tardío, moho, Septoria, ácaros, mancha objetivo y dos clases de virus, además de saludable.
+El modelo tiene **15 clases: 10 de Pimientos, 3 de papa y 2 de pimiento**. Incluye hojas saludables y ciertas enfermedades/plagas. Para Pimientos cubre mancha bacteriana, tizón temprano y tardío, moho, Septoria, ácaros, mancha objetivo y dos clases de virus, además de saludable.
 
-Una puntuación principal inferior a **0,7** se muestra como incierta. Una clase principal ajena al tomate se indica explícitamente y no habilita ventilación por visión. El umbral no es una precisión medida del sistema ni una probabilidad clínica calibrada.
+Una puntuación principal inferior a **0,7** se muestra como incierta. Una clase principal ajena al Pimientos se indica explícitamente y no habilita ventilación por visión. El umbral no es una precisión medida del sistema ni una probabilidad clínica calibrada.
 
 Grad-CAM es una cuadrícula **7×7**, de **49 valores**, calculada para `swin.layernorm`. Como el clasificador aplica promedio espacial y una capa lineal, se usa el gradiente analítico `W/49`:
 
@@ -385,7 +385,7 @@ Son métricas de concordancia con una **revisión visual manual**, no precisión
 
 Solo después de un análisis nuevo y guardado correctamente puede solicitarse `ON`, si se cumplen todas estas condiciones:
 
-- Clase principal de tomate distinta de `Tomato_healthy`.
+- Clase principal de Pimientos distinta de `Tomato_healthy`.
 - Puntuación `>=0,7`.
 - Evaluación general CLIP distinta de saludable e incierta; por sí sola no habilita órdenes.
 - Conexión MQTT reciente y no futura.
@@ -593,7 +593,7 @@ La regulación ambiental puede encender el indicador aunque el clasificador cons
 | No funciona la pantalla | LCD I2C 20×4, dirección `0x27`, cableado y bibliotecas. |
 | No se guarda una foto | Permiso, vídeo listo, detección de planta en maceta, almacenamiento y límite de fotos. |
 | Alerta sin foto | Planta ausente, cámara/automático apagados, pestaña oculta, lectura antigua o intervalo aún pendiente. |
-| No se solicita ventilación por visión | Incertidumbre, clase ajena al tomate, falta de `simulation=true`, datos no recientes, sensor inválido, orden pendiente o ventilador ya encendido. |
+| No se solicita ventilación por visión | Incertidumbre, clase ajena al Pimientos, falta de `simulation=true`, datos no recientes, sensor inválido, orden pendiente o ventilador ya encendido. |
 | Se mezclan lecturas | Más de un simulador publica en el mismo tópico fijo. Detener el anterior. |
 | El binario no se encuentra | Compilar `esp32dev` y abrir como proyecto la carpeta que contiene el `wokwi.toml` correcto. |
 | AWS aparece sin configurar | La ruta principal de MQTT/webcam no necesita AWS; la tarjeta de nube requiere despliegue y URL propios. |

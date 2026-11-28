@@ -141,7 +141,7 @@ p{line-height:1.65;color:#52655d}.links{display:grid;grid-template-columns:repea
 a{display:block;padding:14px 18px;border-radius:12px;background:#e6f4e9;color:#14583d;font-weight:700;text-decoration:none}
 a:hover,a:focus-visible{background:#ccebd5;outline:2px solid #32885d;outline-offset:2px}
 small{display:block;margin-top:28px;color:#62766c}</style></head><body><main>
-<div class="eyebrow">Invernadero de tomates · Proyecto académico</div><h1>Savia IoT</h1>
+<div class="eyebrow">Invernadero de Pimientoss · Proyecto académico</div><h1>Savia IoT</h1>
 <p>Este servidor recibe las lecturas simuladas del ESP32 y DHT22 en Wokwi y las guarda en PostgreSQL. El tablero visual del proyecto está disponible por separado.</p>
 <nav class="links" aria-label="Enlaces del proyecto">
 <a href="https://nathernandez1189.github.io/savia-iot/">Abrir tablero ↗</a>
